@@ -46,3 +46,6 @@ Hold one app over another to create a folder, add to existing folders, quick swa
 
 ## 0.15.0-alpha
 Improve native widget binding, Android 12+ size reporting and listening lifecycle; widget status and non-destructive refresh. Blank clock widget root cause unconfirmed until device test.
+
+## 0.16.0-alpha
+Drag existing widgets or shortcuts to temporary trash target, hold and release to remove; safe cancellation and widget host cleanup after verified save.

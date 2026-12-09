@@ -86,6 +86,16 @@ class HomeActivity : ComponentActivity() {
  private var drawerDismissAllowed=false
  private var drawerGrid:GridView?=null
  private var dragging=false
+ private var trashView:LinearLayout?=null
+ private var trashLabel:TextView?=null
+ private var trashHoverAt:Long?=null
+ private var trashArmed=false
+ private val trashHold=Runnable{
+  if(fingerDown&&trashHoverAt!=null&&trashContains(fingerX,fingerY)){
+   trashArmed=true;paintTrash()
+   root.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+  }
+ }
  private var fingerDown=false
  private var fingerX=0f
  private var fingerY=0f
@@ -190,7 +200,7 @@ class HomeActivity : ComponentActivity() {
  override fun onStop(){if(widgetListening){runCatching{host.stopListening()}.onFailure{android.util.Log.w("FWWidget","stopListening failed",it)};widgetListening=false};super.onStop()}
  override fun onPause(){fingerDown=false;cancelWidgetHold();endWidgetEditing();if(dragging)finishDrag(false);super.onPause()}
  override fun onDestroy(){
-  mainHandler.removeCallbacks(edgeHold);mainHandler.removeCallbacks(widgetHold);mainHandler.removeCallbacks(folderHold)
+  mainHandler.removeCallbacks(edgeHold);mainHandler.removeCallbacks(widgetHold);mainHandler.removeCallbacks(folderHold);hideTrash()
   if(registered)runCatching{launcher.unregisterCallback(appCallback)}
   appWorker.shutdownNow();iconWorker.shutdownNow();iconWaiters.clear();iconCache.evictAll();super.onDestroy()
  }
@@ -564,6 +574,64 @@ class HomeActivity : ComponentActivity() {
  }
  private fun tile(key:String,fromDrawer:Boolean=false,dock:Boolean=false,recycled:View?=null):View=
   ((recycled as? IconTile) ?: IconTile()).apply{bind(key,fromDrawer,dock)}
+ private fun showTrash(){
+  if(trashView!=null||!::root.isInitialized||root.width<=0||state.locked)return
+  val label=heading("Hold to remove",13f)
+  val target=row().apply{
+   gravity=Gravity.CENTER
+   setPadding(dp(10),dp(8),dp(10),dp(8))
+   elevation=dp(8).toFloat()
+   addView(FwGlyph(this@HomeActivity,"trash",white),LinearLayout.LayoutParams(dp(23),dp(23)).apply{marginEnd=dp(7)})
+   addView(label)
+   importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO
+  }
+  trashView=target;trashLabel=label;paintTrash()
+  val w=minOf(dp(184),(root.width-root.paddingLeft-root.paddingRight).coerceAtLeast(1))
+  val h=dp(54);val left=root.paddingLeft+(root.width-root.paddingLeft-root.paddingRight-w)/2
+  val top=root.paddingTop+dp(4)
+  target.measure(View.MeasureSpec.makeMeasureSpec(w,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(h,View.MeasureSpec.EXACTLY))
+  target.layout(left,top,left+w,top+h)
+  root.overlay.add(target)
+ }
+ private fun paintTrash(){
+  val hovering=trashHoverAt!=null
+  trashView?.background=shape(if(trashArmed)Color.rgb(155,44,49)else if(hovering)Color.rgb(98,40,51)else panel,18,if(hovering)Color.rgb(255,133,135)else line)
+  trashLabel?.text=if(trashArmed)"Release to remove"else "Hold to remove"
+ }
+ private fun trashContains(x:Float,y:Float):Boolean{
+  val v=trashView ?: return false
+  val p=IntArray(2);root.getLocationOnScreen(p)
+  return x>=p[0]+v.left&&x<p[0]+v.right&&y>=p[1]+v.top&&y<p[1]+v.bottom
+ }
+ private fun updateTrash(x:Float,y:Float,eligible:Boolean):Boolean{
+  val inside=eligible&&trashContains(x,y)
+  if(!inside){
+   if(trashHoverAt!=null){mainHandler.removeCallbacks(trashHold);trashHoverAt=null;trashArmed=false;paintTrash()}
+   return false
+  }
+  if(fingerDown&&trashHoverAt==null){
+   trashHoverAt=SystemClock.uptimeMillis();trashArmed=false;paintTrash()
+   mainHandler.postDelayed(trashHold,TrashDrop.HOLD_MS)
+  }
+  return true
+ }
+ private fun trashConfirmed(x:Float,y:Float,commit:Boolean):Boolean{
+  val entered=trashHoverAt ?: return false
+  return TrashDrop.confirmed(commit,trashContains(x,y),trashArmed,SystemClock.uptimeMillis()-entered)
+ }
+ private fun hideTrash(){
+  mainHandler.removeCallbacks(trashHold)
+  trashView?.let{if(::root.isInitialized)root.overlay.remove(it)}
+  trashView=null;trashLabel=null;trashHoverAt=null;trashArmed=false
+ }
+ private fun removeDraggedShortcut(item:DragItem):Boolean{
+  if(state.locked||item.fromDrawer)return false
+  val source=if(item.dock)state.dock else state.pages.getOrNull(item.page) ?: return false
+  val i=source.indexOf(item.key)
+  if(i<0)return false
+  source[i]=""
+  return save()
+ }
  private fun startIconDrag(source:View,item:DragItem){
   if(dragging||state.locked)return
   val w=source.width.coerceIn(1,dp(144));val h=source.height.coerceIn(1,dp(144))
@@ -576,7 +644,7 @@ class HomeActivity : ComponentActivity() {
    (getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(root.windowToken,0)
    drawer=false;render()
   }
-  root.overlay.add(shadow);moveDrag(fingerX,fingerY)
+  root.overlay.add(shadow);if(!item.fromDrawer)showTrash();moveDrag(fingerX,fingerY)
  }
  private fun moveDrag(x:Float,y:Float){
   val origin=IntArray(2);root.getLocationOnScreen(origin)
@@ -585,6 +653,10 @@ class HomeActivity : ComponentActivity() {
    v.translationY=(y-origin[1]-v.height/2f).coerceIn(0f,(root.height-v.height).coerceAtLeast(0).toFloat())
   }
   if(abs(x-dragStartX)>dp(8)||abs(y-dragStartY)>dp(8))dragMoved=true
+  if(dragItem?.fromDrawer==false&&updateTrash(x,y,dragMoved)){
+   clearFolderHover();highlight(null);mainHandler.removeCallbacks(edgeHold);edgeDirection=0;edgeLatched=false
+   return
+  }
   val slot=hitSlot(x,y)
   highlight(slot)
   if(fingerDown&&dragMoved)updateFolderHover(slot)
@@ -631,6 +703,16 @@ class HomeActivity : ComponentActivity() {
  private fun finishDrag(commit:Boolean){
   val item=dragItem ?: return
   mainHandler.removeCallbacks(edgeHold);edgeDirection=0;edgeLatched=false
+  val overTrash=trashContains(fingerX,fingerY)
+  val delete=trashConfirmed(fingerX,fingerY,commit&&dragMoved&&!item.fromDrawer&&!state.locked)
+  hideTrash()
+  if(overTrash){
+   clearFolderHover();highlight(null)
+   dragShadow?.let{root.overlay.remove(it)};dragShadow=null;dragItem=null;dragging=false;cancelChild=false
+   discardPreview();state.page=dragOriginPage.coerceIn(0,state.pages.lastIndex)
+   if(delete&&removeDraggedShortcut(item))toast("Shortcut removed")
+   refreshAfterDrag=false;render();return
+  }
   val slot=if(commit&&dragMoved&&!state.locked)hitSlot(fingerX,fingerY)else null
   val group=folderTarget!=null&&folderTarget==folderCandidate(slot)&&FolderDrop.ready(folderReady,SystemClock.uptimeMillis()-folderEntered)
   clearFolderHover()
@@ -969,7 +1051,7 @@ class HomeActivity : ComponentActivity() {
   widgetOutline?.update(box,id!=null&&canResize(id,android.appwidget.AppWidgetProviderInfo.RESIZE_HORIZONTAL),id!=null&&canResize(id,android.appwidget.AppWidgetProviderInfo.RESIZE_VERTICAL))
  }
  private fun endWidgetEditing(){
-  cancelWidgetHold()
+  cancelWidgetHold();hideTrash()
   widgetGesture?.let{g->widgetViews[g.id]?.apply{translationX=0f;translationY=0f;alpha=1f}}
   widgetGesture=null;selectedWidget=null;widgetCancelChild=false;widgetEatTouch=false
   syncWidgetOutline()
@@ -982,6 +1064,7 @@ class HomeActivity : ComponentActivity() {
   selectedWidget=id;gestureAllowed=false;drawerDismissAllowed=false;widgetCancelChild=true
   val (x,y)=workspacePoint(fingerX,fingerY)
   widgetGesture=WidgetGesture(id,box,x,y,0,0,box)
+  showTrash()
   workspace?.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
   syncWidgetOutline()
  }
@@ -1015,6 +1098,7 @@ class HomeActivity : ComponentActivity() {
      if(box!=null&&box.contains(x.toInt(),y.toInt(),dp(12))){
       val grip=WidgetPlacement.grip(box,x.toInt(),y.toInt(),dp(22),canResize(selected,android.appwidget.AppWidgetProviderInfo.RESIZE_HORIZONTAL),canResize(selected,android.appwidget.AppWidgetProviderInfo.RESIZE_VERTICAL))
       widgetGesture=WidgetGesture(selected,box,x,y,grip.first,grip.second,box)
+      if(grip.first==0&&grip.second==0)showTrash()
       gestureAllowed=false;drawerDismissAllowed=false;return true
      }
      endWidgetEditing();widgetEatTouch=true;gestureAllowed=false;return true
@@ -1035,6 +1119,7 @@ class HomeActivity : ComponentActivity() {
   if(canvas.width<=0||canvas.height<=0)return
   val (x,y)=workspacePoint(rawX,rawY)
   val dx=(x-g.startX).toInt();val dy=(y-g.startY).toInt()
+  if(g.gripX==0&&g.gripY==0&&updateTrash(rawX,rawY,abs(dx)>dp(8)||abs(dy)>dp(8)))return
   val info=manager.getAppWidgetInfo(g.id) ?: return
   val minW=(if(info.minResizeWidth>0)info.minResizeWidth else info.minWidth).coerceIn(1,canvas.width)
   val minH=(if(info.minResizeHeight>0)info.minResizeHeight else info.minHeight).coerceIn(1,canvas.height)
@@ -1050,9 +1135,13 @@ class HomeActivity : ComponentActivity() {
  private fun finishWidgetGesture(commit:Boolean){
   val g=widgetGesture ?: return
   val canvas=workspace
+  val overTrash=trashContains(fingerX,fingerY)
+  val delete=trashConfirmed(fingerX,fingerY,commit&&!state.locked&&g.gripX==0&&g.gripY==0)
+  hideTrash()
   widgetGesture=null;widgetCancelChild=false
   widgetViews[g.id]?.apply{translationX=0f;translationY=0f;alpha=1f}
-  if(commit&&canvas!=null&&g.current!=g.original){
+  if(delete){removeWidget(g.id);refreshAfterDrag=false;return}
+  if(commit&&!overTrash&&canvas!=null&&g.current!=g.original){
    widgetPositions[g.id]=WidgetPlacement.position(g.current,canvas.width,canvas.height)
    if(g.current.width!=g.original.width)widgetWidths[g.id]=widgetDp(g.current.width).coerceIn(48,1000)
    if(g.current.height!=g.original.height)widgetHeights[g.id]=widgetDp(g.current.height).coerceIn(48,1000)
@@ -1178,6 +1267,19 @@ class HomeActivity : ComponentActivity() {
    update()
   }
  }
+ private fun removeWidget(id:Int){
+  if(state.locked){toast("Unlock the layout first");return}
+  if(widgets.none{it.second==id})return
+  widgets.removeAll{it.second==id};widgetHeights.remove(id);widgetWidths.remove(id);widgetPositions.remove(id)
+  if(selectedWidget==id)selectedWidget=null
+  if(save()){
+   widgetViews.remove(id)?.let{(it.parent as? ViewGroup)?.removeView(it)}
+   widgetSizes.remove(id);widgetHostErrors.remove(id)
+   runCatching{host.deleteAppWidgetId(id)}.onFailure{android.util.Log.w("FWWidget","Widget ID cleanup failed",it)}
+   toast("Widget removed")
+  }
+  render()
+ }
  private fun manageWidgets(){
   if(state.locked){toast("Unlock the layout first");return}
   val ids=widgets.filter{it.first==state.page}.map{it.second}
@@ -1199,9 +1301,7 @@ class HomeActivity : ComponentActivity() {
     body.addView(actionRow("remove","Remove widget","Remove from this home screen"){
      dialog.dismiss()
      AlertDialog.Builder(this).setTitle("Remove "+name+"?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->
-      widgets.removeAll{it.second==id};widgetHeights.remove(id);widgetWidths.remove(id);widgetPositions.remove(id);if(selectedWidget==id)selectedWidget=null
-      if(save()){widgetViews.remove(id);widgetSizes.remove(id);widgetHostErrors.remove(id);runCatching{host.deleteAppWidgetId(id)}}
-      render()
+      removeWidget(id)
      }.show()
     })
    }
