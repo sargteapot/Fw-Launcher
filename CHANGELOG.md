@@ -52,3 +52,6 @@ Drag existing widgets or shortcuts to temporary trash target, hold and release t
 
 ## 0.17.0-alpha
 Pinned widget search by application name, widget label or package, clear control, result count and recycled picker rows.
+
+## 0.18.0-alpha
+Recognise published alpha releases, compare numeric version codes, FW-themed update result and secure FW Hub handoff. No independent installer.

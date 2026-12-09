@@ -1,6 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
  <uses-permission android:name="android.permission.INTERNET"/>
  <queries>
+  <package android:name="nz.co.fordwalls.hub"/>
   <intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent>
  </queries>
  <application android:enableOnBackInvokedCallback="true" android:label="FW Launcher" android:theme="@style/LauncherTheme" android:icon="@drawable/fw_launcher_brand" android:allowBackup="false" android:usesCleartextTraffic="false">
