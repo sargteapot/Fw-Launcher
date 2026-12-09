@@ -75,7 +75,7 @@ jobs:
           tools="$ANDROID_HOME/build-tools/35.0.0"
           "$tools/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/launcher-aligned.apk"
           mkdir -p candidate
-          "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KS_PASS --key-pass env:KEY_PASS --out "candidate/$apk" "$RUNNER_TEMP/launcher-aligned.apk"
+          "$tools/apksigner" sign --v2-signing-enabled true --v3-signing-enabled true --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KS_PASS --key-pass env:KEY_PASS --out "candidate/$apk" "$RUNNER_TEMP/launcher-aligned.apk"
           "$tools/apksigner" verify --verbose --print-certs "candidate/$apk" > "$RUNNER_TEMP/launcher-cert.txt"
           "$tools/zipalign" -c -P 16 4 "candidate/$apk"
           "$tools/aapt" dump badging "candidate/$apk" > "$RUNNER_TEMP/launcher-badging.txt"
@@ -86,7 +86,7 @@ jobs:
           badging=(tmp/"launcher-badging.txt").read_text()
           pins=re.findall(r"(?m)^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})\s*$",cert)
           assert [p.lower() for p in pins] == [os.environ["EXPECTED_CERT"]], "Unexpected APK signer"
-          assert "Verified using v2 scheme (APK Signature Scheme v2): true" in cert, "Missing v2 signature"
+          assert "Verified using v3 scheme (APK Signature Scheme v3): true" in cert, "Missing verified v3 signature for supported Android versions"
           match=re.search(r"(?m)^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'",badging)
           assert match and match.groups()==("nz.co.fordwalls.launcher",sys.argv[1],sys.argv[2]), "Package/version mismatch"
           assert "application-debuggable" not in badging, "Debuggable APK"
