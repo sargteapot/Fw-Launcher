@@ -34,3 +34,6 @@ Swipe down from the top of the app drawer to return home. Preserve ordinary app 
 
 ## 0.11.0-alpha
 FW-styled app shortcut menus, edge-hold page navigation and provisional new pages saved only on successful drop, bounded drag overlay. Edge navigation tests.
+
+## 0.12.0-alpha
+Use measured home workspace for app rows, distribute spare height, preserve existing slot indices; improve widget management with supported width/height sliders, preview and saved widths. Existing app icon size setting clarified.
