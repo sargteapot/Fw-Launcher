@@ -55,3 +55,6 @@ Pinned widget search by application name, widget label or package, clear control
 
 ## 0.18.0-alpha
 Recognise published alpha releases, compare numeric version codes, FW-themed update result and secure FW Hub handoff. No independent installer.
+
+## 0.19.0-alpha
+Owner-selected stable-only in-app update checks. Ignore alpha releases; retain themed status and FW Hub installation handoff. Tests reject experimental/draft releases.

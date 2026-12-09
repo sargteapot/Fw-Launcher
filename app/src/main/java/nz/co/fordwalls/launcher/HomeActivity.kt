@@ -1532,8 +1532,8 @@ class HomeActivity : ComponentActivity() {
     AlertDialog.Builder(this).setTitle("Clear frequent app history?").setMessage("This clears FW Launcher’s local launch counts only.").setNegativeButton("Cancel",null).setPositiveButton("Clear"){_,_->usage.edit().clear().apply();settings()}.show()
    }
    body.addView(sectionLabel("SYSTEM & UPDATES"))
-   toggle("refresh","Automatic update checks","Check for newer alpha releases",prefs.getBoolean("autoCheck",true)){preference("autoCheck",it)}
-   entry("refresh","Check launcher updates",if(updateMessage.isEmpty())"Check alpha releases via FW Hub" else updateMessage){checkUpdates(true)}
+   toggle("refresh","Automatic update checks","Check for newer stable releases",prefs.getBoolean("autoCheck",true)){preference("autoCheck",it)}
+   entry("refresh","Check launcher updates",if(updateMessage.isEmpty())"Check for stable releases" else updateMessage){checkUpdates(true)}
    entry("settings","Android settings","Open your device settings"){startActivity(Intent(Settings.ACTION_SETTINGS))}
   }
  }
@@ -1674,16 +1674,16 @@ class HomeActivity : ComponentActivity() {
   runCatching{startActivity(intent)}.onFailure{toast("Could not open FW Hub")}
  }
  private fun showUpdateResult(installed:String,result:LauncherRelease?,message:String){
-  sheet("Launcher updates","Alpha release channel"){body,dialog->
+  sheet("Launcher updates","Stable releases only"){body,dialog->
    body.addView(sectionLabel("INSTALLED"))
    body.addView(heading(installed,18f))
    body.addView(sectionLabel("RELEASE CHECK"))
    body.addView(heading(message,16f))
    if(result!=null){body.addView(gap(6));body.addView(detail(result.tag.removePrefix("v")))}
    body.addView(gap(10))
-   body.addView(detail("FW Hub verifies the APK and its signing certificate before Android installs the update. Release discovery here is informational."))
+   body.addView(detail("This checker ignores experimental releases. FW Hub handles installation and verifies the APK signing certificate. You can use Hub separately for development builds."))
    body.addView(gap(12))
-   body.addView(actionRow("refresh","Open FW Hub","Check verified releases and install updates"){dialog.dismiss();openUpdateHub()})
+   body.addView(actionRow("refresh","Open FW Hub","Manage verified updates in FW Hub"){dialog.dismiss();openUpdateHub()})
   }
  }
  @Suppress("DEPRECATION")
@@ -1696,16 +1696,17 @@ class HomeActivity : ComponentActivity() {
   Thread{
    var connection:HttpsURLConnection?=null
    val result=runCatching{
-    val c=URL("https://api.github.com/repos/sargteapot/Fw-Launcher/releases?per_page=20").openConnection() as HttpsURLConnection
+    val c=URL("https://api.github.com/repos/sargteapot/Fw-Launcher/releases/latest").openConnection() as HttpsURLConnection
     connection=c;c.connectTimeout=5000;c.readTimeout=5000;c.instanceFollowRedirects=false
     c.setRequestProperty("Accept","application/vnd.github+json")
+    if(c.responseCode==404)return@runCatching null
     require(c.responseCode==200){"Release service unavailable"}
     val body=c.inputStream.bufferedReader().use{reader->
      val buf=CharArray(4096);val out=StringBuilder()
      while(true){val n=reader.read(buf);if(n<0)break;require(out.length+n<=1048576);out.append(buf,0,n)}
      out.toString()
     }
-    LauncherReleaseDiscovery.latest(body)
+    LauncherReleaseDiscovery.stable(body)
    }
    connection?.disconnect()
    runOnUiThread{
@@ -1716,10 +1717,10 @@ class HomeActivity : ComponentActivity() {
     val release=result.getOrNull()
     val message=when{
      result.isFailure->"Release check unavailable"
-     release==null->"No compatible alpha release found"
-     release.code>code->"Newer alpha available"
+     release==null->"No stable release available yet"
+     release.code>code->"Stable update available"
      release.code==code->"You are up to date"
-     else->"Installed version is newer than the listed release"
+     else->"Installed version is newer than the stable release"
     }
     updateMessage=message
     if(manual)showUpdateResult(version,release,message)
