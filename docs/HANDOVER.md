@@ -1,3 +1,30 @@
+# FW Launcher live handover
+
+## CURRENT HANDOVER — 10 December 2026 (supersedes earlier status entries)
+
+### Verified baseline
+- FW Launcher, native Android/Kotlin, package nz.co.fordwalls.launcher. Repository https://github.com/sargteapot/Fw-Launcher. Current signed release v0.19.0-alpha (versionCode 19), source commit b33ebb75bd48653e7d6b3fe95480010db65b0bb0. Signed workflow 48422164790 and Android CI 48422164863 both completed successfully. APK and SHA-256 sidecar published: https://github.com/sargteapot/Fw-Launcher/releases/tag/v0.19.0-alpha. APK 5,066,245 bytes. Pinned certificate matches fw-app.json. Fifteen JVM test classes; debug and release lint/build passed. No Android instrumentation test or physical-device benchmark run by assistant. Owner says launcher feels good; exact installed version and every gesture/provider not independently verified.
+- Permanent signing already configured. Never regenerate key or request Termux again for routine releases. Existing private key backup must be retained by owner; never expose secrets. Release request file .github/release-request.txt uses v<versionName>:<versionCode>. For next approved alpha bump versionCode and versionName together, then change release request in same atomic commit. Never overwrite a published tag. Inspect CI and signed publication before claiming ready. No production/stable release yet.
+- Keep changes scoped to FW Launcher; FW Hub developer owns app-store/catalogue and alpha/stable channel selection. Launcher itself checks STABLE ONLY via /releases/latest; rejects prerelease/draft/non-stable tags and compares installed numeric version code. FW Hub handles verified installs. No direct installer or new permissions. Alpha release workflow currently cannot publish stable; design a separately approved stable path only when ready. Owner reports Hub updater working.
+
+### Current functionality
+Transparent wallpaper/dock; wraparound horizontal home swipe; swipe up opens drawer, downward pull at list top closes. Long-press empty area opens FW Falcon Blue personalisation sheet (widgets, wallpaper, set default page, add page/apps, lock/settings). Adaptive grid, icon sizing, two-line labels. Icon drag and tolerant slot detection, edge hold to navigate/create provisional page, folder hover/rename, trash hold-release removes shortcuts without uninstalling. Widgets native AppWidgetHost, free placement on current page, long-press edit, move/resize handles and provider bounds, refresh/status and search picker, drag-to-trash deletion. Some provider compatibility unverified. Drawer alphabetical/custom groups/most-used/random, optional Frequent and New & updated tabs; sorting/edit groups in Settings, random shuffle once per open. Local usage counts, background package/icon work, bounded cache, recycled rows. Home layout schema 2 with old schema migration, AtomicFile primary and current recovery copy; separate preferences. No ads/accessibility/root/overlay/install permission; explicit internet only; native lockscreen/AOD untouched. Keep Nova installed as rollback.
+
+### Next work: twentieth alpha housekeeping (not yet implemented)
+1. Versioned last-known-good backups and manual export/import via Android document picker. Preserve existing data; validate and preview imports, no silent replacement. Widget IDs are device/host-specific: portable restore must rebind with user permission, not assume old IDs valid. Include preferences/groups; consider privacy of usage history. Recovery copy alone is not historical backup.
+2. Home page delete/reorder with explicit confirmation or empty-only delete; maintain widget page/default page indices, never drop data silently.
+3. Folder member remove/move out, handle full pages and duplicate shortcuts safely, clean up orphaned folder metadata without losing accessible members.
+4. Audit gesture cancellation, cross-page widget drag, widget blank clock/provider lifecycle, custom drawer search across all groups, rotation and icon/dock geometry. Measure actual scrolling/frame performance and battery; no broad redesign unless necessary.
+5. Finish secondary dialogue styling and smooth transitions after core reliability. Original optional feature backlog includes icon packs, custom labels, grid/dock settings, Nova import etc.; not all are implemented or necessary for stable. Prioritise practical daily driver over feature bloat.
+
+### Stable gate
+Manual test on Samsung: reboot/layout retention; in-place signed update through Hub; Nova switch and back; create/rename/rearrange folders; move apps across pages; add/move/resize/remove widgets; clock updates; portrait/landscape; all sort modes; lock layout prevents edits; offline operation; rapid drawer scroll; backup/export/import and recovery from corrupt/truncated file. Automated tests currently exercise pure models, not real touch dispatch, binding or Android lifecycle. Add instrumentation/regression coverage where feasible; record failures honestly. Do not mark stable until owner approves after device QA.
+No application code changed during final sanity review or this handover checkpoint. Earlier status notes below are history, not current release truth.
+
+---
+
+## Previous development history
+
 # FW Launcher — live development handover
 Initial alpha, 2026-12-10 NZ. Repo sargteapot/Fw-Launcher, public as found; never commit credentials. Package nz.co.fordwalls.launcher; debug has separate .debug suffix. Kotlin/native Views, SDK 36, min 29, Gradle 8.13/JDK17. Falcon Blue provisional palette #101C30 / #52B6F9 and placeholder vector icon pending approved art. No copied third-party launcher source.
 ## Implemented in source (not yet device validated)
