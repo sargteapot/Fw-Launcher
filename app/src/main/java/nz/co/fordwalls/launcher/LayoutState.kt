@@ -1,0 +1,24 @@
+package nz.co.fordwalls.launcher
+
+/** Fixed-slot alpha model. Component names, not labels, are persistent identifiers. */
+data class LayoutState(
+ val pages: MutableList<MutableList<String>> = mutableListOf(mutableListOf()),
+ val dock: MutableList<String> = mutableListOf(),
+ var columns: Int = 4,
+ var page: Int = 0,
+ var locked: Boolean = false
+) {
+ fun normalize() {
+  if (pages.isEmpty()) pages.add(mutableListOf())
+  columns = columns.coerceIn(3, 7)
+  page = page.coerceIn(0, pages.lastIndex)
+ }
+ fun next(delta: Int) { normalize(); page = (page + delta).mod(pages.size) }
+ fun add(value: String, toDock: Boolean = false): Boolean {
+  if (locked || value.isBlank()) return false
+  normalize()
+  val list = if (toDock) dock else pages[page]
+  if (value in list || list.size >= (if (toDock) 7 else 36)) return false
+  return list.add(value)
+ }
+}
