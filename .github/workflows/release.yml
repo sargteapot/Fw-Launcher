@@ -1,0 +1,127 @@
+name: Permanently signed launcher alpha
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Exact version tag for this alpha
+        required: true
+        type: string
+  push:
+    branches: [main]
+    paths: ['.github/release-request.txt']
+permissions:
+  contents: read
+concurrency:
+  group: fw-launcher-release
+  cancel-in-progress: false
+jobs:
+  signed:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: signing
+    outputs:
+      tag: ${{ steps.verify.outputs.tag }}
+      apk: ${{ steps.verify.outputs.apk }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.13'
+      - uses: android-actions/setup-android@v4
+        with:
+          packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
+      - name: Check release request
+        env:
+          REQUEST_TAG: ${{ inputs.tag }}
+          EVENT: ${{ github.event_name }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          code=$(sed -nE 's/^[[:space:]]*versionCode ([0-9]+)$/\1/p' app/build.gradle)
+          version=$(sed -nE "s/^[[:space:]]*versionName '([^']+)'$/\1/p" app/build.gradle)
+          [[ "$code" =~ ^[1-9][0-9]*$ && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-alpha([.][0-9]+)?$ ]]
+          if [[ "$EVENT" = push ]]; then
+            test "$(cat .github/release-request.txt)" = "v$version:$code"
+          else
+            test "$REQUEST_TAG" = "v$version"
+          fi
+      - name: Test and build unsigned release
+        run: gradle --no-daemon :app:testDebugUnitTest :app:assembleRelease :app:lintRelease
+      - name: Sign and verify permanent identity
+        id: verify
+        env:
+          KS_B64: ${{ secrets.FW_SIGNING_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.FW_SIGNING_STORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.FW_SIGNING_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.FW_SIGNING_KEY_ALIAS }}
+          EXPECTED_CERT: ${{ vars.FW_LAUNCHER_CERT_SHA256 }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          set +x
+          umask 077
+          [[ -n "$KS_B64" && -n "$KS_PASS" && -n "$KEY_PASS" && -n "$KEY_ALIAS" && "$EXPECTED_CERT" =~ ^[a-f0-9]{64}$ ]] || { echo "::error::Signing secrets or certificate pin missing"; exit 1; }
+          code=$(sed -nE 's/^[[:space:]]*versionCode ([0-9]+)$/\1/p' app/build.gradle)
+          version=$(sed -nE "s/^[[:space:]]*versionName '([^']+)'$/\1/p" app/build.gradle)
+          apk="FW-Launcher-$code.apk"
+          key=$(mktemp "$RUNNER_TEMP/fw-launcher.XXXXXX")
+          trap 'rm -f "$key" "$RUNNER_TEMP/launcher-aligned.apk"' EXIT
+          printf '%s' "$KS_B64" | base64 --decode > "$key"
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          "$tools/zipalign" -P 16 -f 4 app/build/outputs/apk/release/app-release-unsigned.apk "$RUNNER_TEMP/launcher-aligned.apk"
+          mkdir -p candidate
+          "$tools/apksigner" sign --ks "$key" --ks-key-alias "$KEY_ALIAS" --ks-pass env:KS_PASS --key-pass env:KEY_PASS --out "candidate/$apk" "$RUNNER_TEMP/launcher-aligned.apk"
+          "$tools/apksigner" verify --verbose --print-certs "candidate/$apk" > "$RUNNER_TEMP/launcher-cert.txt"
+          "$tools/zipalign" -c -P 16 4 "candidate/$apk"
+          "$tools/aapt" dump badging "candidate/$apk" > "$RUNNER_TEMP/launcher-badging.txt"
+          python3 - "$code" "$version" <<'PY'
+          import os, pathlib, re, sys
+          tmp=pathlib.Path(os.environ["RUNNER_TEMP"])
+          cert=(tmp/"launcher-cert.txt").read_text()
+          badging=(tmp/"launcher-badging.txt").read_text()
+          pins=re.findall(r"(?m)^Signer #\d+ certificate SHA-256 digest: ([0-9a-fA-F]{64})\s*$",cert)
+          assert [p.lower() for p in pins] == [os.environ["EXPECTED_CERT"]], "Unexpected APK signer"
+          assert "Verified using v2 scheme (APK Signature Scheme v2): true" in cert, "Missing v2 signature"
+          match=re.search(r"(?m)^package: name='([^']+)' versionCode='([^']+)' versionName='([^']+)'",badging)
+          assert match and match.groups()==("nz.co.fordwalls.launcher",sys.argv[1],sys.argv[2]), "Package/version mismatch"
+          assert "application-debuggable" not in badging, "Debuggable APK"
+          print("Release identity, package, version and non-debuggable status verified")
+          print("Certificate SHA-256:", pins[0])
+          PY
+          (cd candidate && sha256sum "$apk" > "$apk.sha256")
+          printf 'tag=v%s\napk=%s\n' "$version" "$apk" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fw-launcher-signed-candidate
+          path: candidate/
+          retention-days: 30
+  publish:
+    needs: signed
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: fw-launcher-signed-candidate
+          path: candidate
+      - name: Publish verified alpha (never overwrite)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.signed.outputs.tag }}
+          APK: ${{ needs.signed.outputs.apk }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-alpha([.][0-9]+)?$ && "$APK" =~ ^FW-Launcher-[1-9][0-9]*\.apk$ ]]
+          (cd candidate && sha256sum -c "$APK.sha256")
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::Release already exists; bump version instead"; exit 1
+          fi
+          gh release create "$TAG" "candidate/$APK" "candidate/$APK.sha256" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "FW Launcher $TAG" --notes "Permanently signed development alpha for device testing. Keep Nova installed and backed up. No verified production readiness, layout migration or automatic APK installation yet."
