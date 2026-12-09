@@ -49,3 +49,6 @@ Improve native widget binding, Android 12+ size reporting and listening lifecycl
 
 ## 0.16.0-alpha
 Drag existing widgets or shortcuts to temporary trash target, hold and release to remove; safe cancellation and widget host cleanup after verified save.
+
+## 0.17.0-alpha
+Pinned widget search by application name, widget label or package, clear control, result count and recycled picker rows.

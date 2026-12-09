@@ -1537,43 +1537,106 @@ class HomeActivity : ComponentActivity() {
    entry("settings","Android settings","Open your device settings"){startActivity(Intent(Settings.ACTION_SETTINGS))}
   }
  }
- private fun pickWidget() {
+ private data class WidgetChoice(val info:android.appwidget.AppWidgetProviderInfo,val label:String,val app:String,val searchKey:String)
+ private fun pickWidget(){
   if(state.locked){toast("Unlock the layout first");return}
   if(pendingWidget!=-1)return
-  val providers=manager.installedProviders.sortedBy{it.loadLabel(packageManager).lowercase()}
+  val appNames=mutableMapOf<String,String>()
+  val providers=manager.installedProviders.map{p->
+   val pkg=p.provider.packageName
+   val app=appNames.getOrPut(pkg){runCatching{packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg,0)).toString()}.getOrDefault(pkg)}
+   val label=p.loadLabel(packageManager)
+   WidgetChoice(p,label,app,WidgetSearch.key(label,app,pkg))
+  }.sortedWith(compareBy<WidgetChoice>{it.app.lowercase(java.util.Locale.ROOT)}.thenBy{it.label.lowercase(java.util.Locale.ROOT)})
   if(providers.isEmpty()){toast("No available widgets");return}
-  sheet("Widgets","Choose a widget for your home screen"){body,dialog->
-   val search=EditText(this).apply{hint="Search widgets";setSingleLine();setTextColor(white);setHintTextColor(muted);background=shape(panel,14,line);setPadding(dp(14),dp(8),dp(14),dp(8));minHeight=dp(48)}
-   body.addView(search);body.addView(gap(8))
-   val list=col();body.addView(list)
-   fun populate(){
-    list.removeAllViews()
-    val query=search.text.toString()
-    val matches=providers.filter{it.loadLabel(packageManager).contains(query,true)||it.provider.packageName.contains(query,true)}
-    if(matches.isEmpty())list.addView(detail("No matching widgets"))
-    matches.forEach{p->
-     val appName=runCatching{packageManager.getApplicationLabel(packageManager.getApplicationInfo(p.provider.packageName,0)).toString()}.getOrDefault(p.provider.packageName)
-     val size=if(p.resizeMode!=0)"Resizable" else "Fixed size"
-     list.addView(actionRow("widgets",p.loadLabel(packageManager),"$appName  •  $size"){
-      dialog.dismiss()
-      runCatching{
-       pendingWidget=host.allocateAppWidgetId();pendingPage=state.page
-       val options=initialWidgetOptions(p)
-       if(manager.bindAppWidgetIdIfAllowed(pendingWidget,p.provider,options))configureWidget()
-       else startActivityForResult(Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
-        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,pendingWidget)
-        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER,p.provider)
-        .putExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS,options),52)
-      }.onFailure{error->android.util.Log.w("FWWidget","Widget binding failed",error);cancelWidget()}
-     });list.addView(gap(5))
-    }
-   }
-   search.addTextChangedListener(object:android.text.TextWatcher{
-    override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
-    override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){populate()}
-    override fun afterTextChanged(s:android.text.Editable?){}
-   });populate()
+  val dialog=Dialog(this)
+  val surface=col().apply{background=shape(navy,24,line);setPadding(dp(16),dp(12),dp(16),dp(12));isFocusableInTouchMode=true}
+  surface.addView(brandHeader("Widgets","Find a widget for your home screen"))
+  surface.addView(gap(12))
+  val searchRow=row().apply{background=shape(panel,14,line);setPadding(dp(10),0,dp(6),0)}
+  val search=EditText(this).apply{
+   hint="Search widgets or apps";setSingleLine();setTextColor(white);setHintTextColor(muted)
+   background=null;setPadding(dp(6),dp(10),dp(6),dp(10));minHeight=dp(48)
+   imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH
+   contentDescription="Search widgets or applications"
   }
+  searchRow.addView(search,LinearLayout.LayoutParams(0,-2,1f))
+  val clear=button("Clear"){search.setText("")}.apply{visibility=View.GONE;contentDescription="Clear widget search"}
+  searchRow.addView(clear,LinearLayout.LayoutParams(-2,-2))
+  surface.addView(searchRow)
+  val resultCount=detail("").apply{setPadding(dp(4),dp(9),0,dp(8))}
+  surface.addView(resultCount)
+  val list=ListView(this).apply{divider=null;dividerHeight=0;isVerticalScrollBarEnabled=true}
+  val empty=heading("No matching widgets",15f).apply{gravity=Gravity.CENTER;visibility=View.GONE}
+  val results=FrameLayout(this)
+  results.addView(list,FrameLayout.LayoutParams(-1,-1))
+  results.addView(empty,FrameLayout.LayoutParams(-1,-1))
+  surface.addView(results,LinearLayout.LayoutParams(-1,0,1f))
+  surface.addView(gap(8));surface.addView(button("Done"){dialog.dismiss()})
+  var visible=providers
+  val adapter=object:BaseAdapter(){
+   override fun getCount()=visible.size
+   override fun getItem(position:Int)=visible[position]
+   override fun getItemId(position:Int)=position.toLong()
+   override fun getView(position:Int,convertView:View?,parent:ViewGroup):View{
+    val item=getItem(position)
+    val r=(convertView as? LinearLayout) ?: row().apply{
+     background=touchSurface(panel,14,line);minimumHeight=dp(64);setPadding(dp(12),dp(8),dp(12),dp(8))
+     addView(FwGlyph(this@HomeActivity,"widgets",blue),LinearLayout.LayoutParams(dp(24),dp(24)).apply{marginEnd=dp(12)})
+     val labels=col();labels.addView(heading("",15f));labels.addView(detail(""))
+     addView(labels,LinearLayout.LayoutParams(0,-2,1f))
+     addView(FwGlyph(this@HomeActivity,"chevron",muted),LinearLayout.LayoutParams(dp(18),dp(18)))
+    }
+    val labels=r.getChildAt(1) as LinearLayout
+    (labels.getChildAt(0) as TextView).text=item.label
+    (labels.getChildAt(1) as TextView).text=item.app+"  •  "+if(item.info.resizeMode!=0)"Resizable" else "Fixed size"
+    r.contentDescription=item.label+", "+item.app
+    return r
+   }
+  }
+  list.adapter=adapter
+  fun populate(){
+   val query=search.text.toString()
+   val tokens=WidgetSearch.tokens(query)
+   visible=providers.filter{WidgetSearch.matches(it.searchKey,tokens)}
+   clear.visibility=if(query.isEmpty())View.GONE else View.VISIBLE
+   resultCount.text=visible.size.toString()+if(visible.size==1)" widget" else " widgets"
+   list.visibility=if(visible.isEmpty())View.GONE else View.VISIBLE
+   empty.visibility=if(visible.isEmpty())View.VISIBLE else View.GONE
+   adapter.notifyDataSetChanged();list.setSelection(0)
+  }
+  list.setOnItemClickListener{_,_,position,_->
+   val p=visible.getOrNull(position)?.info ?: return@setOnItemClickListener
+   dialog.dismiss()
+   runCatching{
+    pendingWidget=host.allocateAppWidgetId();pendingPage=state.page
+    val options=initialWidgetOptions(p)
+    if(manager.bindAppWidgetIdIfAllowed(pendingWidget,p.provider,options))configureWidget()
+    else startActivityForResult(Intent(AppWidgetManager.ACTION_APPWIDGET_BIND)
+     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,pendingWidget)
+     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER,p.provider)
+     .putExtra(AppWidgetManager.EXTRA_APPWIDGET_OPTIONS,options),52)
+   }.onFailure{error->android.util.Log.w("FWWidget","Widget binding failed",error);cancelWidget()}
+  }
+  search.addTextChangedListener(object:android.text.TextWatcher{
+   override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+   override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){populate()}
+   override fun afterTextChanged(s:android.text.Editable?){}
+  })
+  search.setOnEditorActionListener{_,action,_->
+   if(action==android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH){
+    (getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(search.windowToken,0);true
+   }else false
+  }
+  dialog.setContentView(surface)
+  dialog.window?.apply{
+   setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT));addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND);setDimAmount(.38f)
+   setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+   setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)
+  }
+  populate();surface.requestFocus();dialog.show()
+  val screen=resources.displayMetrics
+  dialog.window?.setLayout(minOf(screen.widthPixels-dp(16),dp(520)).coerceAtLeast(dp(200)),(screen.heightPixels*.80f).toInt())
  }
  private fun configureWidget(){
   val info=manager.getAppWidgetInfo(pendingWidget)
