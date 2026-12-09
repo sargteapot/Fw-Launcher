@@ -41,9 +41,11 @@ import javax.net.ssl.HttpsURLConnection
 import kotlin.math.abs
 
 class HomeActivity : ComponentActivity() {
- private val navy = Color.rgb(16,28,48)
- private val blue = Color.rgb(82,182,249)
- private val white = Color.WHITE
+ private val navy = Color.rgb(16,25,35)
+ private val panel = Color.rgb(23,36,49)
+ private val line = Color.rgb(50,66,83)
+ private val blue = Color.rgb(128,186,255)
+ private val white = Color.rgb(243,245,248)
  private val prefs by lazy { getSharedPreferences("fw", MODE_PRIVATE) }
  private val store by lazy { AtomicFile(File(filesDir,"layout.json")) }
  private val launcher by lazy { requireNotNull(getSystemService(LauncherApps::class.java)) }
@@ -61,6 +63,9 @@ class HomeActivity : ComponentActivity() {
  private var gestureStarted=0L
  private var gestureAllowed=false
  private var dragging=false
+ private data class DropSlot(val view:View,val index:Int,val dock:Boolean)
+ private val dropSlots=mutableListOf<DropSlot>()
+ private var highlighted:View?=null
  private var homeScroll:ScrollView?=null
  private val activeWidgets=mutableListOf<AppWidgetHostView>()
  private val widgetHeights=mutableMapOf<Int,Int>()
@@ -90,7 +95,7 @@ class HomeActivity : ComponentActivity() {
  override fun onStart() { super.onStart(); runCatching { host.startListening() } }
  override fun onStop() { runCatching { host.stopListening() }; super.onStop() }
  override fun onResume() {
-  super.onResume(); refreshApps(); if(!drawer) render()
+  super.onResume(); refreshApps(); if(!dragging) render()
   if(prefs.getBoolean("autoCheck",true) && System.currentTimeMillis()-prefs.getLong("lastCheck",0)>86400000L) checkUpdates(false)
  }
  override fun onNewIntent(intent:Intent) { super.onNewIntent(intent); drawer=false; render() }
@@ -123,10 +128,10 @@ class HomeActivity : ComponentActivity() {
  }
 
  private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
- private fun shape(color:Int,r:Int=16)=GradientDrawable().apply { setColor(color); cornerRadius=dp(r).toFloat() }
+ private fun shape(color:Int,r:Int=16,stroke:Int=Color.TRANSPARENT)=GradientDrawable().apply { setColor(color);cornerRadius=dp(r).toFloat();if(stroke!=Color.TRANSPARENT)setStroke(dp(1),stroke) }
  private fun text(s:String,size:Float=14f)=TextView(this).apply { text=s; textSize=size; setTextColor(white); gravity=Gravity.CENTER }
  private fun button(s:String, action:()->Unit)=Button(this).apply {
-  text=s; isAllCaps=false; setTextColor(white); background=shape(navy); setPadding(dp(8),dp(4),dp(8),dp(4))
+  text=s; isAllCaps=false; setTextColor(white); background=shape(panel,14,line); minHeight=dp(48);setPadding(dp(8),dp(4),dp(8),dp(4))
   setOnClickListener { action() }
  }
  private fun row()=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
@@ -198,56 +203,99 @@ class HomeActivity : ComponentActivity() {
   cell.contentDescription=label(key)
   cell.setOnClickListener{launch(key)}
   cell.setOnLongClickListener{
-   if(fromDrawer) appMenu(key) else if(!state.locked) AlertDialog.Builder(this).setTitle(label(key))
-     .setItems(arrayOf("Remove from layout","Move to dock","App info","Reorder / create folder")){_,i->
-     val list=if(dock) state.dock else state.pages[state.page]
-     when(i){0->{list.remove(key);save();render()}
-      1->{if(!dock && state.add(key,true)){list.remove(key);save();render()}}
-      2->appInfo(key)
-      3->{dragging=true; if(!cell.startDragAndDrop(ClipData.newPlainText("FW icon",key),View.DragShadowBuilder(cell),DragItem(key,dock),0)) dragging=false}}
-    }.show()
-   true
-  }
-  if(!fromDrawer)cell.setOnDragListener{_,e->
-   val item=e.localState as? DragItem
-   when(e.action){
-    DragEvent.ACTION_DRAG_STARTED->item!=null && !state.locked
-    DragEvent.ACTION_DRAG_ENTERED->{cell.alpha=.65f;true}
-    DragEvent.ACTION_DRAG_EXITED->{cell.alpha=1f;true}
-    DragEvent.ACTION_DROP->{cell.alpha=1f;if(item!=null)dropOn(item,key,dock);true}
-    DragEvent.ACTION_DRAG_ENDED->{cell.alpha=1f;dragging=false;true}
-    else->true
+   if(state.locked){appInfo(key);true}
+   else {
+    val item=DragItem(key,fromDrawer,dock,state.page)
+    gestureAllowed=false
+    val started=cell.startDragAndDrop(ClipData.newPlainText("FW Launcher icon",""),View.DragShadowBuilder(cell),item,0)
+    if(started){
+     dragging=true
+     if(fromDrawer){
+      root.post{
+       if(dragging){
+        (getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(root.windowToken,0)
+        drawer=false;render()
+       }
+      }
+     }
+    }else if(fromDrawer)appMenu(key) else homeMenu(key,dock)
+    true
    }
   }
   return cell
  }
- private data class DragItem(val key:String,val dock:Boolean)
- private fun dropOn(item:DragItem,target:String,targetDock:Boolean){
-  if(state.locked || item.key==target)return
-  val source=if(item.dock)state.dock else state.pages[state.page]
-  val dest=if(targetDock)state.dock else state.pages[state.page]
-  if(item.key !in source || target !in dest)return
+ private data class DragItem(val key:String,val fromDrawer:Boolean,val dock:Boolean,val page:Int)
+ private fun homeMenu(key:String,dock:Boolean){
+  if(state.locked)return
+  AlertDialog.Builder(this).setTitle(label(key)).setItems(arrayOf("Remove from layout","App info","Add widget","Launcher settings")){_,i->
+   val list=if(dock)state.dock else state.pages[state.page]
+   when(i){
+    0->{val index=list.indexOf(key);if(index>=0){list[index]="";save();render()}}
+    1->appInfo(key)
+    2->pickWidget()
+    3->settings()
+   }
+  }.show()
+ }
+ private fun hitSlot(x:Float,y:Float):DropSlot?{
+  val origin=IntArray(2);root.getLocationOnScreen(origin)
+  return dropSlots.firstOrNull{slot->val rect=Rect();slot.view.getGlobalVisibleRect(rect)&&rect.contains((x+origin[0]).toInt(),(y+origin[1]).toInt())}
+ }
+ private fun highlight(slot:DropSlot?){
+  highlighted?.alpha=1f;highlighted=slot?.view;highlighted?.alpha=.55f
+ }
+ private fun handleDrag(event:DragEvent):Boolean {
+  val item=event.localState as? DragItem ?: return false
+  when(event.action){
+   DragEvent.ACTION_DRAG_STARTED->return !state.locked
+   DragEvent.ACTION_DRAG_LOCATION->{highlight(hitSlot(event.x,event.y));return true}
+   DragEvent.ACTION_DRAG_EXITED->{highlight(null);return true}
+   DragEvent.ACTION_DROP->{
+    highlight(null)
+    val slot=hitSlot(event.x,event.y)
+    if(slot!=null && !state.locked){
+     dragging=false
+     val same=!item.fromDrawer&&item.page==state.page&&item.dock==slot.dock&&(if(slot.dock)state.dock else state.pages[state.page]).getOrNull(slot.index)==item.key
+     if(same){root.post{homeMenu(item.key,item.dock)}}
+     else {dropAt(item,slot);root.post{render()}}
+     return true
+    }
+    return false
+   }
+   DragEvent.ACTION_DRAG_ENDED->{
+    highlight(null);dragging=false
+    if(!event.result && !item.fromDrawer && !drawer) root.post{homeMenu(item.key,item.dock)}
+    return true
+   }
+  }
+  return true
+ }
+ private fun dropAt(item:DragItem,slot:DropSlot){
+  val dest=if(slot.dock)state.dock else state.pages[state.page]
+  val source=if(item.fromDrawer)null else if(item.dock)state.dock else state.pages.getOrNull(item.page)
+  val sourceIndex=source?.indexOf(item.key) ?: -1
+  if(!item.fromDrawer && sourceIndex<0)return
+  val target=dest.getOrNull(slot.index).orEmpty()
+  if(target==item.key)return
+  if(item.key in dest && source!==dest){toast("Already on this screen");return}
   if(target.startsWith("folder:") && !item.key.startsWith("folder:")){
    val list=folders[target.removePrefix("folder:")] ?: return
    if(item.key !in list)list.add(item.key)
-   source.remove(item.key);save();render();return
-  }
-  val options=if(!item.key.startsWith("folder:") && !target.startsWith("folder:")) arrayOf("Swap positions","Create folder") else arrayOf("Swap positions")
-  AlertDialog.Builder(this).setTitle("Arrange icons").setItems(options){_,choice->
-   if(choice==0){
-    if(source!==dest && (item.key in dest || target in source)){toast("An icon is already present");return@setItems}
-    val a=source.indexOf(item.key);val b=dest.indexOf(target)
-    if(a>=0&&b>=0){source[a]=target;dest[b]=item.key;save();render()}
-   }else{
-    val input=EditText(this).apply{hint="Folder name";setSingleLine()}
-    AlertDialog.Builder(this).setTitle("New folder").setView(input).setNegativeButton("Cancel",null).setPositiveButton("Create"){_,_->
-     val name=input.text.toString().trim()
-     if(name.isBlank()||name in folders){toast("Choose a different folder name");return@setPositiveButton}
-     source.remove(item.key);val index=dest.indexOf(target)
-     if(index>=0){dest[index]="folder:"+name;folders[name]=mutableListOf(target,item.key);save();render()}
-    }.show()
-   }
-  }.show()
+   if(source!=null)source[sourceIndex]=""
+  }else if(target.isNotEmpty() && item.fromDrawer && !target.startsWith("folder:")){
+   var name="Folder";var suffix=2
+   while(name in folders){name="Folder "+suffix;suffix++}
+   folders[name]=mutableListOf(target,item.key)
+   dest[slot.index]="folder:"+name
+  }else if(target.isNotEmpty() && source!=null){
+   if(source!==dest && target in source){toast("Already on this screen");return}
+   source[sourceIndex]=target;dest[slot.index]=item.key
+  }else if(target.isEmpty()){
+   while(dest.size<=slot.index)dest.add("")
+   dest[slot.index]=item.key
+   if(source!=null)source[sourceIndex]=""
+  }else return
+  save()
  }
  private fun appInfo(key:String) {
   ComponentName.unflattenFromString(key)?.let { c -> runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+c.packageName))) } }
@@ -273,19 +321,38 @@ class HomeActivity : ComponentActivity() {
    if(i==names.size)create() else {val list=folders.getValue(names[i]);if(key !in list)list.add(key);save();drawer=false;render()}
   }.show()
  }
- private fun grid(keys:List<String>,columns:Int,fromDrawer:Boolean=false):LinearLayout {
+ private fun slotView(key:String,index:Int,dock:Boolean):View{
+  val v=if(key.isNotBlank())tile(key,dock=dock) else View(this).apply{
+   minimumHeight=dp(78)
+   setOnLongClickListener{settings();true}
+   if(dragging)background=shape(Color.argb(28,128,186,255),12,line)
+  }
+  dropSlots.add(DropSlot(v,index,dock));return v
+ }
+ private fun grid(keys:List<String>,columns:Int):LinearLayout {
   val out=col()
-  keys.chunked(columns).forEach{ chunk->
-   val r=row();chunk.forEach{addEqual(r,tile(it,fromDrawer))}
-   repeat(columns-chunk.size){addEqual(r,View(this))};out.addView(r)
+  val count=maxOf(columns*5,keys.size).coerceAtMost(36)
+  for(base in 0 until count step columns){
+   val r=row()
+   for(i in base until base+columns){
+    if(i<count)addEqual(r,slotView(keys.getOrNull(i).orEmpty(),i,false))
+    else addEqual(r,View(this))
+   }
+   out.addView(r)
   }
   return out
  }
  private fun render() {
   state.normalize()
-  activeWidgets.clear();homeScroll=null
-  root=col().apply { setPadding(dp(10),dp(4),dp(10),dp(8));setBackgroundColor(if(drawer) navy else Color.TRANSPARENT) }
-  setContentView(root)
+  activeWidgets.clear();homeScroll=null;dropSlots.clear()
+  val first=!::root.isInitialized
+  if(first){
+   root=col()
+   root.setOnDragListener{_,event->handleDrag(event)}
+   setContentView(root)
+  }
+  root.removeAllViews()
+  root.setBackgroundColor(if(drawer) navy else Color.TRANSPARENT)
   root.setOnApplyWindowInsetsListener{v,i->
    if(Build.VERSION.SDK_INT >= 30) {
     val insets=i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
@@ -294,12 +361,14 @@ class HomeActivity : ComponentActivity() {
   }
   root.requestApplyInsets()
   if(drawer){renderDrawer();return}
-  val bar=row();addEqual(bar,button("Settings"){settings()});addEqual(bar,button("Apps ↑"){openDrawer()});root.addView(bar)
+  val bar=row()
+  addEqual(bar,button("Settings"){settings()})
+  addEqual(bar,button("Apps ↑"){openDrawer()})
+  root.addView(bar)
   val content=col()
   val scroll=ScrollView(this).apply{isFillViewport=true;addView(content)}
   root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));homeScroll=scroll
   content.setOnLongClickListener{if(!state.locked)settings();true}
-  if(state.pages[state.page].isEmpty() && widgets.none{it.first==state.page}) content.addView(text("Your home, your rules.\nOpen Apps and hold an icon to begin.",16f).apply{setShadowLayer(3f,0f,1f,Color.BLACK);setPadding(0,dp(40),0,dp(20))})
   content.addView(grid(state.pages[state.page],state.columns))
   widgets.filter{it.first==state.page}.forEach{(_,id)->
    val info=manager.getAppWidgetInfo(id)
@@ -332,15 +401,14 @@ class HomeActivity : ComponentActivity() {
     content.addView(controls)
    }
   }
-  val pages=row();addEqual(pages,button("‹"){state.next(-1);save();render()});addEqual(pages,text("Page "+(state.page+1)+" / "+state.pages.size));addEqual(pages,button("›"){state.next(1);save();render()});root.addView(pages)
-  if(state.dock.isNotEmpty()){
-   val d=row().apply{background=shape(Color.argb(210,16,28,48))}
-   state.dock.forEach{addEqual(d,tile(it,dock=true))};root.addView(d)
-  }
+  val d=row().apply{background=shape(Color.argb(210,23,36,49),20,line)}
+  val dockSlots=maxOf(4,state.dock.size).coerceAtMost(7)
+  for(i in 0 until dockSlots)addEqual(d,slotView(state.dock.getOrNull(i).orEmpty(),i,true))
+  root.addView(d)
  }
  private fun renderDrawer() {
-  val bar=row();addEqual(bar,button("Home"){closeDrawer()});addEqual(bar,text("Applications",20f));root.addView(bar)
-  val search=EditText(this).apply{hint="Search applications";setSingleLine();setTextColor(white);setHintTextColor(Color.LTGRAY)}
+  val bar=row();addEqual(bar,button("Home"){closeDrawer()});addEqual(bar,text("FW Launcher",20f).apply{setTextColor(blue);typeface=Typeface.DEFAULT_BOLD});root.addView(bar)
+  val search=EditText(this).apply{hint="Search applications";setSingleLine();setTextColor(white);setHintTextColor(Color.rgb(169,184,201));background=shape(panel,16,line);setPadding(dp(14),dp(10),dp(14),dp(10));minHeight=dp(48)}
   root.addView(search)
   val tabs=row();root.addView(tabs)
   val empty=text("",14f).apply{visibility=View.GONE;setPadding(dp(8),dp(20),dp(8),dp(20))}
@@ -374,7 +442,7 @@ class HomeActivity : ComponentActivity() {
    if(prefs.getBoolean("frequentTab",true))choices.add(1 to "Frequent")
    if(prefs.getBoolean("recentTab",true))choices.add(2 to "New & updated")
    if(choices.none{it.first==drawerTab})drawerTab=0
-   choices.forEach{(id,name)->addEqual(tabs,button(name){drawerTab=id;showTabs();populate()}.apply{if(id==drawerTab){setTextColor(blue);background=shape(Color.rgb(35,51,74))}})}
+   choices.forEach{(id,name)->addEqual(tabs,button(name){drawerTab=id;showTabs();populate()}.apply{if(id==drawerTab){setTextColor(blue);background=shape(Color.rgb(21,57,92),14,blue)}})}
   }
   search.addTextChangedListener(object:android.text.TextWatcher{
    override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}

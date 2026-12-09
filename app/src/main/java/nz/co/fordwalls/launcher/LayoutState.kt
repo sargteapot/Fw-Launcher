@@ -18,7 +18,10 @@ data class LayoutState(
   if (locked || value.isBlank()) return false
   normalize()
   val list = if (toDock) dock else pages[page]
-  if (value in list || list.size >= (if (toDock) 7 else 36)) return false
+  if (value in list) return false
+  val empty = list.indexOf("")
+  if (empty >= 0) { list[empty] = value; return true }
+  if (list.size >= (if (toDock) 7 else 36)) return false
   return list.add(value)
  }
 }
