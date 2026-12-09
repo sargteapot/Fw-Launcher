@@ -37,3 +37,6 @@ FW-styled app shortcut menus, edge-hold page navigation and provisional new page
 
 ## 0.12.0-alpha
 Use measured home workspace for app rows, distribute spare height, preserve existing slot indices; improve widget management with supported width/height sliders, preview and saved widths. Existing app icon size setting clarified.
+
+## 0.13.0-alpha
+Free home-screen widget positioning, long-press direct movement and blue resize handles, optional persisted positions, existing widget ID/size retention, native interaction outside edit mode. Placement and migration tests.

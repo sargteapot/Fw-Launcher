@@ -108,6 +108,19 @@ class HomeActivity : ComponentActivity() {
  private val widgetSizes=mutableMapOf<Int,Pair<Int,Int>>()
  private val widgetHeights=mutableMapOf<Int,Int>()
  private val widgetWidths=mutableMapOf<Int,Int>()
+ private val widgetPositions=mutableMapOf<Int,WidgetPosition>()
+ private val widgetRects=linkedMapOf<Int,WidgetBox>()
+ private var workspace:FrameLayout?=null
+ private var widgetOutline:WidgetEditOutline?=null
+ private var selectedWidget:Int?=null
+ private var widgetGesture:WidgetGesture?=null
+ private var pendingWidgetHold:Int?=null
+ private var widgetHoldX=0f
+ private var widgetHoldY=0f
+ private var widgetCancelChild=false
+ private var widgetEatTouch=false
+ private val widgetHold=Runnable{beginHeldWidget()}
+ private data class WidgetGesture(val id:Int,val original:WidgetBox,val startX:Float,val startY:Float,val gripX:Int,val gripY:Int,var current:WidgetBox)
  private val usage by lazy { getSharedPreferences("launch_counts",MODE_PRIVATE) }
  private var packageDates=mapOf<String,Long>()
  private var checking = false
@@ -143,7 +156,7 @@ class HomeActivity : ComponentActivity() {
  override fun onCreate(savedInstanceState:Bundle?) {
   super.onCreate(savedInstanceState)
   onBackPressedDispatcher.addCallback(this,object:OnBackPressedCallback(true){
-   override fun handleOnBackPressed(){if(drawer){closeDrawer()}else if(state.page!=state.homePage){state.goHome();render()}}
+   override fun handleOnBackPressed(){if(selectedWidget!=null){endWidgetEditing();return};if(drawer){closeDrawer()}else if(state.page!=state.homePage){state.goHome();render()}}
   })
   restore()
   restoreDrawerOrder()
@@ -162,9 +175,9 @@ class HomeActivity : ComponentActivity() {
   if(appListDirty)refreshApps()
  }
  override fun onStop() {runCatching{host.stopListening()};super.onStop()}
- override fun onPause(){fingerDown=false;if(dragging)finishDrag(false);super.onPause()}
+ override fun onPause(){fingerDown=false;cancelWidgetHold();endWidgetEditing();if(dragging)finishDrag(false);super.onPause()}
  override fun onDestroy(){
-  mainHandler.removeCallbacks(edgeHold)
+  mainHandler.removeCallbacks(edgeHold);mainHandler.removeCallbacks(widgetHold)
   if(registered)runCatching{launcher.unregisterCallback(appCallback)}
   appWorker.shutdownNow();iconWorker.shutdownNow();iconWaiters.clear();iconCache.evictAll();super.onDestroy()
  }
@@ -173,8 +186,8 @@ class HomeActivity : ComponentActivity() {
   if(drawer&&drawerTab==1)drawerRefresh?.invoke()
   if(prefs.getBoolean("autoCheck",true) && System.currentTimeMillis()-prefs.getLong("lastCheck",0)>86400000L) checkUpdates(false)
  }
- override fun onNewIntent(intent:Intent) { super.onNewIntent(intent);if(dragging)finishDrag(false);val changed=drawer||state.page!=state.homePage;drawer=false;state.goHome();if(changed)render() }
- private fun openDrawer(){drawer=true;drawerTab=0;randomOrder=apps.map{it.key}.shuffled();render()}
+ override fun onNewIntent(intent:Intent) { super.onNewIntent(intent);endWidgetEditing();if(dragging)finishDrag(false);val changed=drawer||state.page!=state.homePage;drawer=false;state.goHome();if(changed)render() }
+ private fun openDrawer(){endWidgetEditing();drawer=true;drawerTab=0;randomOrder=apps.map{it.key}.shuffled();render()}
  private fun drawerSwipeStartsAtTop(event:MotionEvent):Boolean{
   val grid=drawerGrid ?: return false
   if(!drawer||dragging||grid.canScrollVertically(-1))return false
@@ -189,6 +202,7 @@ class HomeActivity : ComponentActivity() {
  override fun dispatchTouchEvent(event:MotionEvent):Boolean {
   fingerX=event.rawX;fingerY=event.rawY
   if(event.actionMasked==MotionEvent.ACTION_DOWN)fingerDown=true
+  if(!dragging&&handleWidgetTouch(event))return true
   if(dragging){
    if(cancelChild){cancelChild=false;val cancel=MotionEvent.obtain(event);cancel.action=MotionEvent.ACTION_CANCEL;super.dispatchTouchEvent(cancel);cancel.recycle()}
    when(event.actionMasked){
@@ -350,7 +364,7 @@ class HomeActivity : ComponentActivity() {
      val changed=apps!=result.first||packageDates!=result.second||iconCache.size()==0
      apps=result.first;appsByKey=apps.associateBy{it.key};packageDates=result.second
      if(changed){
-      if(dragging)refreshAfterDrag=true
+      if(dragging||widgetGesture!=null)refreshAfterDrag=true
       else if(drawer)drawerRefresh?.invoke()
       else render()
      }
@@ -392,11 +406,12 @@ class HomeActivity : ComponentActivity() {
    }
   }
  }
- private fun snapshot()=LayoutSnapshot(state,folders,widgets,widgetHeights,widgetWidths)
+ private fun snapshot()=LayoutSnapshot(state,folders,widgets,widgetHeights,widgetWidths,widgetPositions)
  private fun applySnapshot(value:LayoutSnapshot){
   state=value.state;folders.clear();folders.putAll(value.folders);widgets.clear();widgets.addAll(value.widgets)
   widgetHeights.clear();widgetHeights.putAll(value.widgetHeights)
   widgetWidths.clear();widgetWidths.putAll(value.widgetWidths)
+  widgetPositions.clear();widgetPositions.putAll(value.widgetPositions)
  }
  private fun writeVerified(file:AtomicFile,bytes:ByteArray){
   val stream=file.startWrite()
@@ -599,6 +614,7 @@ class HomeActivity : ComponentActivity() {
   }
  }
  private fun hitSlot(x:Float,y:Float):DropSlot?{
+  if(widgetAt(x,y)!=null)return null
   val candidates=dropSlots.mapNotNull{slot->
    val rect=Rect()
    if(!slot.view.getLocalVisibleRect(rect))null else{
@@ -700,7 +716,8 @@ class HomeActivity : ComponentActivity() {
  private fun render() {
   state.normalize()
   tileMetrics=null
-  activeWidgets.clear();homeScroll=null;dropSlots.clear();drawerRefresh=null;drawerGrid=null;drawerDismissAllowed=false
+  activeWidgets.clear();widgetRects.clear();workspace=null;widgetOutline=null;homeScroll=null;dropSlots.clear();drawerRefresh=null;drawerGrid=null;drawerDismissAllowed=false
+  if(drawer||state.locked||widgets.none{it.first==state.page&&it.second==selectedWidget})selectedWidget=null
   val first=!::root.isInitialized
   if(first){
    root=col()
@@ -717,43 +734,65 @@ class HomeActivity : ComponentActivity() {
   }
   root.requestApplyInsets()
   if(drawer){renderDrawer();return}
-  val content=col().apply{background=null;setOnLongClickListener{homeOptions();true}}
-  val scroll=ScrollView(this).apply{background=null;isFillViewport=true;isVerticalScrollBarEnabled=false;overScrollMode=View.OVER_SCROLL_NEVER;addView(content)}
+  val canvas=FrameLayout(this).apply{background=null;setOnLongClickListener{homeOptions();true}}
+  workspace=canvas
+  val scroll=ScrollView(this).apply{background=null;isFillViewport=true;isVerticalScrollBarEnabled=false;overScrollMode=View.OVER_SCROLL_NEVER;addView(canvas,ScrollView.LayoutParams(-1,-2))}
   root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));homeScroll=scroll
   val gridHolder=col()
-  content.addView(gridHolder,LinearLayout.LayoutParams(-1,-2))
+  canvas.addView(gridHolder,FrameLayout.LayoutParams(-1,-2))
   val currentPage=state.page
   var lastPlan:HomeGridPlan?=null
+  var lastWidth=0
+  var canvasHeight=0
   fun fitGrid(viewport:Int,workspaceWidth:Int){
-   if(drawer||homeScroll!==scroll||state.page!=currentPage)return
-   activeWidgets.forEach{w->
-    val width=widgetWidths[w.appWidgetId]?.let{dp(it).coerceAtMost(workspaceWidth.coerceAtLeast(1))} ?: -1
-    if(w.layoutParams.width!=width){w.layoutParams=w.layoutParams.apply{this.width=width}}
-   }
+   if(drawer||homeScroll!==scroll||state.page!=currentPage||viewport<=0||workspaceWidth<=0||widgetGesture!=null)return
    val occupied=state.pages[currentPage]
-   val widgetHeight=activeWidgets.sumOf{it.layoutParams.height.coerceAtLeast(0)}
-   val plan=HomeGridGeometry.plan((viewport-widgetHeight).coerceAtLeast(0),state.columns,occupied.size,slotHeight()+dp(2)*2,36)
-   if(plan==lastPlan)return
-   lastPlan=plan
-   highlight(null)
-   dropSlots.removeAll{!it.dock}
-   gridHolder.removeAllViews()
-   gridHolder.addView(grid(occupied,state.columns,plan))
+   val plan=HomeGridGeometry.plan(viewport,state.columns,occupied.size,slotHeight()+dp(2)*2,36)
+   if(plan==lastPlan&&workspaceWidth==lastWidth)return
+   lastPlan=plan;lastWidth=workspaceWidth
+   canvasHeight=plan.totalHeight
+   canvas.layoutParams=ScrollView.LayoutParams(-1,canvasHeight)
+   highlight(null);dropSlots.removeAll{!it.dock};gridHolder.removeAllViews()
+   gridHolder.addView(grid(occupied,state.columns,plan),LinearLayout.LayoutParams(-1,plan.totalHeight))
+   val avoid=mutableListOf<WidgetBox>()
+   var rowTop=0
+   for(rowIndex in 0 until plan.rows){
+    val rh=plan.rowHeight(rowIndex)
+    for(column in 0 until state.columns){
+     val i=rowIndex*state.columns+column
+     if(!occupied.getOrNull(i).isNullOrBlank()){
+      val left=column*workspaceWidth/state.columns
+      val right=(column+1)*workspaceWidth/state.columns
+      avoid.add(WidgetBox(left,rowTop,right-left,rh))
+     }
+    }
+    rowTop+=rh
+   }
+   widgetRects.clear()
+   activeWidgets.forEach{w->
+    val id=w.appWidgetId
+    val info=manager.getAppWidgetInfo(id) ?: return@forEach
+    val width=(widgetWidths[id]?.let{dp(it)} ?: workspaceWidth).coerceIn(1,workspaceWidth)
+    val height=dp(widgetHeights[id] ?: widgetDp(info.minHeight).coerceIn(48,1000)).coerceIn(1,canvasHeight)
+    val pos=widgetPositions[id]
+    val box=if(pos!=null)WidgetPlacement.place(pos,width,height,workspaceWidth,canvasHeight)
+    else WidgetPlacement.initial(width,height,workspaceWidth,canvasHeight,avoid,dp(24))
+    widgetRects[id]=box;avoid.add(box)
+    w.layoutParams=FrameLayout.LayoutParams(box.width,box.height).apply{leftMargin=box.x;topMargin=box.y}
+   }
+   syncWidgetOutline()
    if(dragging)gridHolder.post{if(dragging&&homeScroll===scroll)moveDrag(fingerX,fingerY)}
   }
   widgets.filter{it.first==state.page}.forEach{(_,id)->
    val info=manager.getAppWidgetInfo(id)
-   if(info!=null) runCatching {
+   if(info!=null)runCatching{
     val widget=widgetViews.getOrPut(id){host.createView(this,id,info)}
     (widget.parent as? ViewGroup)?.removeView(widget)
+    widget.translationX=0f;widget.translationY=0f;widget.alpha=1f
     activeWidgets.add(widget)
-    val initial=widgetDp(info.minHeight).coerceIn(48,1000)
-    val height=widgetHeights[id] ?: initial
-    val workspaceWidth=(root.width-root.paddingLeft-root.paddingRight).takeIf{it>0} ?: (resources.displayMetrics.widthPixels-dp(20)).coerceAtLeast(1)
-    val width=widgetWidths[id]?.let{dp(it).coerceAtMost(workspaceWidth)} ?: -1
-    content.addView(widget,LinearLayout.LayoutParams(width,dp(height)).apply{gravity=Gravity.CENTER_HORIZONTAL})
+    canvas.addView(widget,FrameLayout.LayoutParams(1,1))
     if(widget.getTag(android.R.id.custom)==null){widget.setTag(android.R.id.custom,true);widget.addOnLayoutChangeListener{_,l,t,r,b,ol,ot,or,ob->
-     if(r-l!=or-ol || b-t!=ob-ot){
+     if(r-l!=or-ol||b-t!=ob-ot){
       val width=(widget.width/resources.displayMetrics.density).toInt().coerceAtLeast(1)
       val h=(widget.height/resources.displayMetrics.density).toInt().coerceAtLeast(1)
       @Suppress("DEPRECATION")
@@ -762,7 +801,9 @@ class HomeActivity : ComponentActivity() {
     }}
    }
   }
-  val estimate=(root.height-root.paddingTop-root.paddingBottom-slotHeight()-dp(2)*2).takeIf{it>0} ?: (resources.displayMetrics.heightPixels-slotHeight()-dp(56)).coerceAtLeast(0)
+  val outline=WidgetEditOutline(this,blue,dp(6).toFloat())
+  canvas.addView(outline,FrameLayout.LayoutParams(-1,-1));widgetOutline=outline
+  val estimate=(root.height-root.paddingTop-root.paddingBottom-slotHeight()-dp(2)*2).takeIf{it>0} ?: (resources.displayMetrics.heightPixels-slotHeight()-dp(56)).coerceAtLeast(1)
   fitGrid(estimate,(root.width-root.paddingLeft-root.paddingRight).takeIf{it>0} ?: (resources.displayMetrics.widthPixels-dp(20)).coerceAtLeast(1))
   scroll.addOnLayoutChangeListener{_,left,top,right,bottom,oldLeft,oldTop,oldRight,oldBottom->
    if(bottom-top!=oldBottom-oldTop||right-left!=oldRight-oldLeft)scroll.post{if(homeScroll===scroll)fitGrid(scroll.height,scroll.width)}
@@ -774,7 +815,8 @@ class HomeActivity : ComponentActivity() {
   root.addView(d,LinearLayout.LayoutParams(-1,slotHeight()+dp(2)*2))
  }
  private fun homeOptions(){
-  if(drawer||dragging)return
+  if(drawer||dragging||widgetGesture!=null)return
+  if(selectedWidget!=null){endWidgetEditing();return}
   sheet("Personalise","Page "+(state.page+1)+" of "+state.pages.size+(if(state.page==state.homePage)"  •  Main home" else "")){body,dialog->
    fun run(action:()->Unit){dialog.dismiss();action()}
    val quick=row()
@@ -825,6 +867,123 @@ class HomeActivity : ComponentActivity() {
    runCatching{startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE),54)}.onFailure{toast("No wallpaper picker available")}
   }
  }
+ private fun cancelWidgetHold(){
+  mainHandler.removeCallbacks(widgetHold);pendingWidgetHold=null
+ }
+ private fun widgetAt(rawX:Float,rawY:Float):Int?{
+  if(drawer)return null
+  return activeWidgets.asReversed().firstOrNull{w->
+   val r=Rect()
+   if(!w.getLocalVisibleRect(r))false else{
+    val origin=IntArray(2);w.getLocationOnScreen(origin);r.offset(origin[0],origin[1]);r.contains(rawX.toInt(),rawY.toInt())
+   }
+  }?.appWidgetId
+ }
+ private fun workspacePoint(x:Float,y:Float):Pair<Float,Float>{
+  val origin=IntArray(2);workspace?.getLocationOnScreen(origin)
+  return (x-origin[0]) to (y-origin[1])
+ }
+ private fun canResize(id:Int,axis:Int):Boolean{
+  val info=manager.getAppWidgetInfo(id) ?: return false
+  return info.resizeMode and axis !=0
+ }
+ private fun syncWidgetOutline(){
+  val id=selectedWidget
+  val box=widgetGesture?.current ?: widgetRects[id]
+  widgetOutline?.update(box,id!=null&&canResize(id,android.appwidget.AppWidgetProviderInfo.RESIZE_HORIZONTAL),id!=null&&canResize(id,android.appwidget.AppWidgetProviderInfo.RESIZE_VERTICAL))
+ }
+ private fun endWidgetEditing(){
+  cancelWidgetHold()
+  widgetGesture?.let{g->widgetViews[g.id]?.apply{translationX=0f;translationY=0f;alpha=1f}}
+  widgetGesture=null;selectedWidget=null;widgetCancelChild=false;widgetEatTouch=false
+  syncWidgetOutline()
+ }
+ private fun beginHeldWidget(){
+  val id=pendingWidgetHold ?: return
+  pendingWidgetHold=null
+  if(!fingerDown||drawer||dragging||state.locked||widgetAt(fingerX,fingerY)!=id)return
+  val box=widgetRects[id] ?: return
+  selectedWidget=id;gestureAllowed=false;drawerDismissAllowed=false;widgetCancelChild=true
+  val (x,y)=workspacePoint(fingerX,fingerY)
+  widgetGesture=WidgetGesture(id,box,x,y,0,0,box)
+  workspace?.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS)
+  syncWidgetOutline()
+ }
+ private fun handleWidgetTouch(event:MotionEvent):Boolean{
+  if(drawer||state.locked){cancelWidgetHold();return false}
+  val action=event.actionMasked
+  if(widgetEatTouch){
+   if(action==MotionEvent.ACTION_UP||action==MotionEvent.ACTION_CANCEL||action==MotionEvent.ACTION_POINTER_DOWN){widgetEatTouch=false;fingerDown=false}
+   return true
+  }
+  val g=widgetGesture
+  if(g!=null){
+   if(widgetCancelChild){
+    widgetCancelChild=false
+    val cancel=MotionEvent.obtain(event);cancel.action=MotionEvent.ACTION_CANCEL;super.dispatchTouchEvent(cancel);cancel.recycle()
+   }
+   when(action){
+    MotionEvent.ACTION_MOVE->{updateWidgetGesture(g,event.rawX,event.rawY);return true}
+    MotionEvent.ACTION_UP->{fingerDown=false;updateWidgetGesture(g,event.rawX,event.rawY);finishWidgetGesture(true);return true}
+    MotionEvent.ACTION_CANCEL,MotionEvent.ACTION_POINTER_DOWN->{fingerDown=false;finishWidgetGesture(false);return true}
+   }
+   return true
+  }
+  when(action){
+   MotionEvent.ACTION_DOWN->{
+    cancelWidgetHold()
+    val selected=selectedWidget
+    if(selected!=null){
+     val box=widgetRects[selected]
+     val (x,y)=workspacePoint(event.rawX,event.rawY)
+     if(box!=null&&box.contains(x.toInt(),y.toInt(),dp(12))){
+      val grip=WidgetPlacement.grip(box,x.toInt(),y.toInt(),dp(22),canResize(selected,android.appwidget.AppWidgetProviderInfo.RESIZE_HORIZONTAL),canResize(selected,android.appwidget.AppWidgetProviderInfo.RESIZE_VERTICAL))
+      widgetGesture=WidgetGesture(selected,box,x,y,grip.first,grip.second,box)
+      gestureAllowed=false;drawerDismissAllowed=false;return true
+     }
+     endWidgetEditing();widgetEatTouch=true;gestureAllowed=false;return true
+    }
+    pendingWidgetHold=widgetAt(event.rawX,event.rawY)
+    if(pendingWidgetHold!=null){
+     widgetHoldX=event.rawX;widgetHoldY=event.rawY
+     mainHandler.postDelayed(widgetHold,(ViewConfiguration.getLongPressTimeout()-40).coerceAtLeast(200).toLong())
+    }
+   }
+   MotionEvent.ACTION_MOVE->if(abs(event.rawX-widgetHoldX)>ViewConfiguration.get(this).scaledTouchSlop||abs(event.rawY-widgetHoldY)>ViewConfiguration.get(this).scaledTouchSlop)cancelWidgetHold()
+   MotionEvent.ACTION_UP,MotionEvent.ACTION_CANCEL,MotionEvent.ACTION_POINTER_DOWN->cancelWidgetHold()
+  }
+  return false
+ }
+ private fun updateWidgetGesture(g:WidgetGesture,rawX:Float,rawY:Float){
+  val canvas=workspace ?: return
+  if(canvas.width<=0||canvas.height<=0)return
+  val (x,y)=workspacePoint(rawX,rawY)
+  val dx=(x-g.startX).toInt();val dy=(y-g.startY).toInt()
+  val info=manager.getAppWidgetInfo(g.id) ?: return
+  val minW=(if(info.minResizeWidth>0)info.minResizeWidth else info.minWidth).coerceIn(1,canvas.width)
+  val minH=(if(info.minResizeHeight>0)info.minResizeHeight else info.minHeight).coerceIn(1,canvas.height)
+  val maxW=if(Build.VERSION.SDK_INT>=31&&info.maxResizeWidth>0)info.maxResizeWidth.coerceIn(minW,canvas.width)else canvas.width
+  val maxH=if(Build.VERSION.SDK_INT>=31&&info.maxResizeHeight>0)info.maxResizeHeight.coerceIn(minH,canvas.height)else canvas.height
+  g.current=WidgetPlacement.adjust(g.original,dx,dy,g.gripX,g.gripY,canvas.width,canvas.height,minW,minH,maxW,maxH)
+  widgetViews[g.id]?.apply{
+   translationX=(g.current.x-g.original.x).toFloat();translationY=(g.current.y-g.original.y).toFloat()
+   alpha=if(g.gripX!=0||g.gripY!=0).60f else 1f
+  }
+  syncWidgetOutline()
+ }
+ private fun finishWidgetGesture(commit:Boolean){
+  val g=widgetGesture ?: return
+  val canvas=workspace
+  widgetGesture=null;widgetCancelChild=false
+  widgetViews[g.id]?.apply{translationX=0f;translationY=0f;alpha=1f}
+  if(commit&&canvas!=null&&g.current!=g.original){
+   widgetPositions[g.id]=WidgetPlacement.position(g.current,canvas.width,canvas.height)
+   if(g.current.width!=g.original.width)widgetWidths[g.id]=widgetDp(g.current.width).coerceIn(48,1000)
+   if(g.current.height!=g.original.height)widgetHeights[g.id]=widgetDp(g.current.height).coerceIn(48,1000)
+   save();render()
+  }else if(refreshAfterDrag)render() else syncWidgetOutline()
+  refreshAfterDrag=false
+ }
  private fun widgetDp(px:Int)=kotlin.math.ceil(px/resources.displayMetrics.density.toDouble()).toInt()
  private fun resizeWidget(id:Int){
   val info=manager.getAppWidgetInfo(id) ?: return
@@ -841,7 +1000,7 @@ class HomeActivity : ComponentActivity() {
   var width=if(horizontal)wRange.clamp(widgetWidths[id] ?: available)else (widgetWidths[id] ?: available).coerceIn(48,available)
   var height=if(vertical)hRange.clamp(widgetHeights[id] ?: widgetDp(info.minHeight))else (widgetHeights[id] ?: widgetDp(info.minHeight)).coerceIn(48,1000)
   sheet("Resize widget",info.loadLabel(packageManager)){body,dialog->
-   body.addView(detail("Adjust the supported dimensions. Your widget stays centred beneath the app grid."))
+   body.addView(detail("Adjust supported dimensions, or hold the widget on your home screen to move it and resize its edges."))
    body.addView(gap(10))
    val sizeText=heading("",15f)
    body.addView(sizeText)
@@ -887,12 +1046,14 @@ class HomeActivity : ComponentActivity() {
     val name=info?.loadLabel(packageManager) ?: "Unavailable widget"
     val resizable=info!=null&&info.resizeMode!=0
     body.addView(sectionLabel(name))
+    body.addView(actionRow("resize","Move on home screen","Drag the widget or its resize handles"){dialog.dismiss();selectedWidget=id;syncWidgetOutline()})
+    body.addView(gap(7))
     if(resizable)body.addView(actionRow("resize","Resize","Adjust supported width and height"){dialog.dismiss();resizeWidget(id)})
     body.addView(gap(7))
     body.addView(actionRow("remove","Remove widget","Remove from this home screen"){
      dialog.dismiss()
      AlertDialog.Builder(this).setTitle("Remove "+name+"?").setNegativeButton("Cancel",null).setPositiveButton("Remove"){_,_->
-      widgets.removeAll{it.second==id};widgetHeights.remove(id);widgetWidths.remove(id)
+      widgets.removeAll{it.second==id};widgetHeights.remove(id);widgetWidths.remove(id);widgetPositions.remove(id);if(selectedWidget==id)selectedWidget=null
       if(save()){widgetViews.remove(id);widgetSizes.remove(id);runCatching{host.deleteAppWidgetId(id)}}
       render()
      }.show()
@@ -1169,7 +1330,18 @@ class HomeActivity : ComponentActivity() {
   else finishWidget()
  }
  private fun cancelWidget(){if(pendingWidget!=-1)runCatching{host.deleteAppWidgetId(pendingWidget)};pendingWidget=-1;toast("Widget not added")}
- private fun finishWidget(){if(pendingWidget!=-1){val id=pendingWidget;widgets.add(pendingPage.coerceIn(0,state.pages.lastIndex) to id);pendingWidget=-1;if(!save())runCatching{host.deleteAppWidgetId(id)};render()}}
+ private fun finishWidget(){
+  if(pendingWidget==-1)return
+  val id=pendingWidget;val page=pendingPage.coerceIn(0,state.pages.lastIndex)
+  val info=manager.getAppWidgetInfo(id)
+  widgets.add(page to id);pendingWidget=-1
+  if(info!=null){
+   widgetWidths[id]=widgetDp(info.minWidth).coerceIn(48,1000)
+   widgetHeights[id]=widgetDp(info.minHeight).coerceIn(48,1000)
+  }
+  if(save()){state.page=page;selectedWidget=id}else runCatching{host.deleteAppWidgetId(id)}
+  render()
+ }
  @Deprecated("Framework activity results for widget hosts")
  override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
   super.onActivityResult(requestCode,resultCode,data)
