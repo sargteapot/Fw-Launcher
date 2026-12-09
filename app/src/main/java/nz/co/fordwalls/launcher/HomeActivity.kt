@@ -289,7 +289,16 @@ class HomeActivity : ComponentActivity() {
  private fun row()=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
  private fun col()=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
  private fun addEqual(parent:LinearLayout,v:View) { parent.addView(v,LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(3),dp(3),dp(3),dp(3))}) }
- private fun slotHeight()=dp(maxOf(78,prefs.getInt("iconSize",45)+38))
+ // Reserve two complete scaled text lines rather than a fixed dp allowance.
+ private var tileMetrics:TileMetrics?=null
+ private fun metrics():TileMetrics{
+  tileMetrics?.let{return it}
+  val sample=TextView(this).apply{textSize=12f;includeFontPadding=false;setLineSpacing(0f,1f)}
+  val fm=sample.paint.fontMetrics
+  val lineHeight=kotlin.math.ceil(maxOf(sample.lineHeight.toFloat(),fm.descent-fm.ascent)).toInt()
+  return TileMetrics(dp(prefs.getInt("iconSize",45)),lineHeight,dp(4),dp(4),dp(3),dp(3)).also{tileMetrics=it}
+ }
+ private fun slotHeight()=metrics().height
  private fun addSlot(parent:LinearLayout,v:View){
   parent.addView(v,LinearLayout.LayoutParams(0,slotHeight(),1f).apply{setMargins(dp(3),dp(2),dp(3),dp(2))})
  }
@@ -424,15 +433,32 @@ class HomeActivity : ComponentActivity() {
  private inner class IconTile:LinearLayout(this@HomeActivity){
   private val icon=ImageView(this@HomeActivity).apply{scaleType=ImageView.ScaleType.FIT_CENTER}
   private val placeholder=text("?",32f)
-  private val name=text("",12f).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END;setPadding(0,dp(3),0,0)}
+  private val name=text("",12f).apply{
+   includeFontPadding=false;setLineSpacing(0f,1f);maxLines=2;ellipsize=TextUtils.TruncateAt.END
+   gravity=Gravity.TOP or Gravity.CENTER_HORIZONTAL
+   setPadding(0,dp(3),0,0)
+  }
   init{
-   orientation=VERTICAL;gravity=Gravity.CENTER;setPadding(dp(2),dp(7),dp(2),dp(7));isClickable=true;isFocusable=true
-   addView(icon);addView(placeholder);addView(name)
+   orientation=VERTICAL;gravity=Gravity.TOP or Gravity.CENTER_HORIZONTAL;setPadding(dp(2),dp(4),dp(2),dp(4));isClickable=true;isFocusable=true
+   addView(icon);addView(placeholder);addView(name,LinearLayout.LayoutParams(-1,metrics().labelHeight))
+  }
+  override fun onMeasure(widthMeasureSpec:Int,heightMeasureSpec:Int){
+   val m=metrics()
+   val available=if(View.MeasureSpec.getMode(widthMeasureSpec)==View.MeasureSpec.UNSPECIFIED)m.iconSize else (View.MeasureSpec.getSize(widthMeasureSpec)-paddingLeft-paddingRight).coerceAtLeast(1)
+   val iconWidth=m.fitIcon(available)
+   // Keep a consistent vertical icon area, even in a narrow dock/grid.
+   if(icon.layoutParams.width!=iconWidth||icon.layoutParams.height!=m.iconSize){
+    icon.layoutParams.width=iconWidth;icon.layoutParams.height=m.iconSize
+    placeholder.layoutParams.width=iconWidth;placeholder.layoutParams.height=m.iconSize
+   }
+   super.onMeasure(widthMeasureSpec,heightMeasureSpec)
   }
   fun bind(key:String,fromDrawer:Boolean,dock:Boolean){
-   val size=dp(prefs.getInt("iconSize",45))
+   val m=metrics()
+   val size=m.iconSize
    if(icon.layoutParams.width!=size||icon.layoutParams.height!=size){icon.layoutParams=LinearLayout.LayoutParams(size,size);placeholder.layoutParams=LinearLayout.LayoutParams(size,size)}
-   if(fromDrawer&&(layoutParams?.height!=slotHeight()))layoutParams=AbsListView.LayoutParams(-1,slotHeight())
+   if(name.layoutParams.height!=m.labelHeight)name.layoutParams=LinearLayout.LayoutParams(-1,m.labelHeight)
+   if(fromDrawer&&(layoutParams?.height!=m.height))layoutParams=AbsListView.LayoutParams(-1,m.height)
    val known=appsByKey.containsKey(key)
    icon.visibility=if(known)View.VISIBLE else View.GONE
    placeholder.visibility=if(known)View.GONE else View.VISIBLE
@@ -586,6 +612,7 @@ class HomeActivity : ComponentActivity() {
  }
  private fun render() {
   state.normalize()
+  tileMetrics=null
   activeWidgets.clear();homeScroll=null;dropSlots.clear();drawerRefresh=null
   val first=!::root.isInitialized
   if(first){

@@ -25,3 +25,6 @@ Drawer sort selector, custom app groups and order editor, most-used sorting and 
 
 ## 0.8.0-alpha
 Redesigned FW Launcher settings with grouped cards, switches and local icons. Move drawer sort and custom group management into settings; keep custom group navigation in drawer. Preserve all existing preferences.
+
+## 0.9.0-alpha
+Fix clipped multi-line app names, consistent icon alignment and font-scale-aware sizing across home, dock and drawer. Shared tile geometry tests.
