@@ -128,7 +128,8 @@ class HomeActivity : ComponentActivity() {
  private var homeScroll:ScrollView?=null
  private val activeWidgets=mutableListOf<AppWidgetHostView>()
  private val widgetViews=mutableMapOf<Int,AppWidgetHostView>()
- private val widgetSizes=mutableMapOf<Int,Pair<Int,Int>>()
+ private val widgetSizes=mutableMapOf<Int,Pair<Int,Int>>() // measured pixels
+ private val widgetRefreshes=mutableMapOf<Int,Runnable>()
  private val widgetHeights=mutableMapOf<Int,Int>()
  private val widgetWidths=mutableMapOf<Int,Int>()
  private val widgetPositions=mutableMapOf<Int,WidgetPosition>()
@@ -197,9 +198,10 @@ class HomeActivity : ComponentActivity() {
   if(!registered)registered=runCatching{launcher.registerCallback(appCallback,mainHandler);true}.getOrDefault(false)
   if(appListDirty)refreshApps()
  }
- override fun onStop(){if(widgetListening){runCatching{host.stopListening()}.onFailure{android.util.Log.w("FWWidget","stopListening failed",it)};widgetListening=false};super.onStop()}
+ override fun onStop(){cancelWidgetRefreshes();if(widgetListening){runCatching{host.stopListening()}.onFailure{android.util.Log.w("FWWidget","stopListening failed",it)};widgetListening=false};super.onStop()}
  override fun onPause(){fingerDown=false;cancelWidgetHold();endWidgetEditing();if(dragging)finishDrag(false);super.onPause()}
  override fun onDestroy(){
+  cancelWidgetRefreshes()
   mainHandler.removeCallbacks(edgeHold);mainHandler.removeCallbacks(widgetHold);mainHandler.removeCallbacks(folderHold);hideTrash()
   if(registered)runCatching{launcher.unregisterCallback(appCallback)}
   appWorker.shutdownNow();iconWorker.shutdownNow();iconWaiters.clear();iconCache.evictAll();super.onDestroy()
@@ -973,13 +975,14 @@ class HomeActivity : ComponentActivity() {
      host.createView(this,id,info).also{widgetSizes.remove(id);widgetHostErrors.remove(id)}
     }
     (widget.parent as? ViewGroup)?.removeView(widget)
+    (widget as? FwWidgetView)?.setRoundedCorners(prefs.getBoolean("roundedWidgets",true))
     widget.translationX=0f;widget.translationY=0f;widget.alpha=1f
     activeWidgets.add(widget)
     canvas.addView(widget,FrameLayout.LayoutParams(1,1))
     if(widget.getTag(android.R.id.custom)==null){
      widget.setTag(android.R.id.custom,true)
      widget.addOnLayoutChangeListener{_,l,t,r,b,ol,ot,or,ob->
-      if(r-l!=or-ol||b-t!=ob-ot)reportWidgetSize(widget)
+      if(r-l!=or-ol||b-t!=ob-ot)widget.post{reportWidgetSize(widget)}
      }
     }
     widget.post{if(widget.isAttachedToWindow)reportWidgetSize(widget)}
@@ -988,7 +991,7 @@ class HomeActivity : ComponentActivity() {
     android.util.Log.w("FWWidget","Host view creation failed for widget "+id,error)
    }else widgetHostErrors[id]="Widget provider is unavailable"
   }
-  val outline=WidgetEditOutline(this,blue,dp(6).toFloat())
+  val outline=WidgetEditOutline(this,blue,dp(6).toFloat(),dp(16).toFloat())
   canvas.addView(outline,FrameLayout.LayoutParams(-1,-1));widgetOutline=outline
   val estimate=(root.height-root.paddingTop-root.paddingBottom-slotHeight()-dp(2)*2).takeIf{it>0} ?: (resources.displayMetrics.heightPixels-slotHeight()-dp(56)).coerceAtLeast(1)
   fitGrid(estimate,(root.width-root.paddingLeft-root.paddingRight).takeIf{it>0} ?: (resources.displayMetrics.widthPixels-dp(20)).coerceAtLeast(1))
@@ -1247,23 +1250,60 @@ class HomeActivity : ComponentActivity() {
    }
   }.onFailure{android.util.Log.w("FWWidget","Widget category update failed for "+id,it)}
  }
+ private fun cancelWidgetRefresh(id:Int){
+  widgetRefreshes.remove(id)?.let{mainHandler.removeCallbacks(it)}
+ }
+ private fun cancelWidgetRefreshes(){
+  widgetRefreshes.values.forEach{mainHandler.removeCallbacks(it)};widgetRefreshes.clear()
+ }
+ private fun visibleWidget(widget:AppWidgetHostView):Boolean =
+  widgetListening&&!drawer&&widget.isAttachedToWindow&&widgetViews[widget.appWidgetId]===widget&&widget in activeWidgets&&widget.width>1&&widget.height>1
  @Suppress("DEPRECATION")
  private fun reportWidgetSize(widget:AppWidgetHostView){
-  if(!widgetListening||!widget.isAttachedToWindow||widget.width<=1||widget.height<=1)return
+  if(!visibleWidget(widget))return
   val id=widget.appWidgetId
-  val width=widgetDp(widget.width).coerceAtLeast(1)
-  val height=widgetDp(widget.height).coerceAtLeast(1)
-  if(widgetSizes[id]==(width to height))return
+  val size=widget.width to widget.height
+  val previous=widgetSizes[id]
+  if(previous==size)return
+  cancelWidgetRefresh(id)
+  val view=widget as? FwWidgetView
+  val revision=view?.contentRevision ?: 0L
   runCatching{
    val options=Bundle().apply{putInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY,android.appwidget.AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN)}
    if(Build.VERSION.SDK_INT>=31)widget.updateAppWidgetSize(options,listOf(android.util.SizeF(widget.width/resources.displayMetrics.density,widget.height/resources.displayMetrics.density)))
-   else widget.updateAppWidgetSize(options,width,height,width,height)
-   widgetSizes[id]=width to height;widgetHostErrors.remove(id)
+   else {
+    val width=widgetDp(widget.width).coerceAtLeast(1);val height=widgetDp(widget.height).coerceAtLeast(1)
+    widget.updateAppWidgetSize(options,width,height,width,height)
+   }
+   widgetSizes[id]=size;widgetHostErrors.remove(id)
+   widget.requestLayout();widget.invalidate()
+   // Only retry a real resize if no new provider content arrived; no polling or rebinding.
+   if(previous!=null&&view!=null){
+    val retry=Runnable{
+     widgetRefreshes.remove(id)
+     if(WidgetRefreshPolicy.shouldRetry(visibleWidget(widget),widgetSizes[id]==size&&widget.width==size.first&&widget.height==size.second,revision,view.contentRevision)){
+      runCatching{
+       val current=manager.getAppWidgetOptions(id)
+       val resend=Bundle().apply{
+        putInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY,android.appwidget.AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN)
+        for(key in listOf(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH,AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH,AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)){
+         if(current.containsKey(key))putInt(key,current.getInt(key))
+        }
+        if(Build.VERSION.SDK_INT>=31)current.getParcelableArrayList<android.util.SizeF>(AppWidgetManager.OPTION_APPWIDGET_SIZES)?.let{putParcelableArrayList(AppWidgetManager.OPTION_APPWIDGET_SIZES,it)}
+       }
+       manager.updateAppWidgetOptions(id,resend)
+       widget.requestLayout();widget.invalidate()
+      }.onFailure{android.util.Log.w("FWWidget","Resize retry failed for "+id,it)}
+     }
+    }
+    widgetRefreshes[id]=retry;mainHandler.postDelayed(retry,400L)
+   }
   }.onFailure{error->widgetHostErrors[id]="Widget size reporting failed";android.util.Log.w("FWWidget","Size update failed for "+id,error)}
  }
  private fun refreshWidget(id:Int){
   if(manager.getAppWidgetInfo(id)==null){toast("Widget provider unavailable");return}
   startWidgetListening()
+  cancelWidgetRefresh(id)
   widgetViews.remove(id)?.let{(it.parent as? ViewGroup)?.removeView(it)}
   widgetSizes.remove(id);widgetHostErrors.remove(id)
   render()
@@ -1334,6 +1374,7 @@ class HomeActivity : ComponentActivity() {
   widgets.removeAll{it.second==id};widgetHeights.remove(id);widgetWidths.remove(id);widgetPositions.remove(id)
   if(selectedWidget==id)selectedWidget=null
   if(save()){
+   cancelWidgetRefresh(id)
    widgetViews.remove(id)?.let{(it.parent as? ViewGroup)?.removeView(it)}
    widgetSizes.remove(id);widgetHostErrors.remove(id)
    runCatching{host.deleteAppWidgetId(id)}.onFailure{android.util.Log.w("FWWidget","Widget ID cleanup failed",it)}
@@ -1585,6 +1626,9 @@ class HomeActivity : ComponentActivity() {
    }
    toggle("lock","Lock layout","Prevent accidental changes to icons and widgets",state.locked){value->state.locked=value;val ok=save();render();ok}
    entry("widgets","Add widget","Choose a native Android widget"){pickWidget()}
+   toggle("widgets","Rounded widget corners","Subtle clipping; disable for original provider shape",prefs.getBoolean("roundedWidgets",true)){value->
+    val ok=preference("roundedWidgets",value);if(ok)widgetViews.values.forEach{(it as? FwWidgetView)?.setRoundedCorners(value)};ok
+   }
    body.addView(sectionLabel("APP DRAWER"))
    entry("sort","App sorting",drawerSort.title){sortMenu{settings()}}
    entry("folder","Manage custom groups","Create categories and arrange their apps"){groupSettings()}

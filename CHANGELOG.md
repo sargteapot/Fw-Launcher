@@ -61,3 +61,6 @@ Owner-selected stable-only in-app update checks. Ignore alpha releases; retain t
 
 ## 0.20.0-alpha (candidate)
 Bounded private layout revision history, safe empty-page deletion and reordering, moving folder members to current page, widget size reporting retry and exact dp, housekeeping regression tests. Portable backup/restore and device clock scaling not yet verified or complete.
+
+## 0.21.0-alpha (candidate)
+Native widget resize refresh: exact measured-size cache, deferred post-layout reporting, one guarded options retry, and optional rounded host clipping with matching editing outline. No custom widgets, provider hacks or additional permissions. Device testing pending.

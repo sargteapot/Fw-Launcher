@@ -1,5 +1,10 @@
 # FW Launcher live handover
 
+## CURRENT DEVELOPMENT — twenty-first alpha, 10 December 2026
+
+- Owner confirmed native clock text grew but full responsive content/date/seconds only appeared after opening another app and returning. User approved immediate native refresh and subtle FW polish. Candidate v0.21.0-alpha (code 21): report actual measured pixel changes after layout, request layout/invalidate and perform one delayed native size-options retry only if the same visible widget has received no newer content; cancel on removal, replacement, subsequent resize and activity stop. No provider-specific broadcasts, polling, new permissions or widget rebinding. Rounded 16dp host clipping by default, no added background or padding, matching blue editing outline; Settings > Rounded widget corners disables clipping. Provider rendering and interactions remain native. Regression tests cover retry decision and small-widget corner radius. Actual clock response and clipping on physical Samsung not yet verified. Build/signing pending. No FW Hub changes or stable publication.
+- Existing portable backup/restore and performance backlog remains unchanged.
+
 ## CURRENT HANDOVER — verified twentieth alpha, 10 December 2026
 
 - v0.20.0-alpha (versionCode 20), source commit 1e851ae5ecee119fd9c96cc9d76a87427e31ffe5. Android CI 48425455302 and signed publication 48425455300 completed successfully, including release tests, lint, package/version and pinned permanent signer verification. Published prerelease APK (5,082,629 bytes) and checksum at https://github.com/sargteapot/Fw-Launcher/releases/tag/v0.20.0-alpha. Device QA remains pending.
