@@ -446,10 +446,26 @@ class HomeActivity : ComponentActivity() {
  private fun validBytes(file:AtomicFile):ByteArray?=runCatching{
   val bytes=file.readFully();LayoutCodec.decode(bytes);bytes
  }.getOrNull()
+ /** Private layout history; historical widget IDs are not portable. */
+ private fun archivePrevious(bytes:ByteArray){
+  val directory=File(filesDir,"layout-history")
+  require(directory.isDirectory||directory.mkdirs()){"Cannot create layout history"}
+  val existing=directory.listFiles{f->f.isFile&&f.name.endsWith(".json")}?.sortedByDescending{it.name} ?: error("Cannot list layout history")
+  if(existing.firstOrNull()?.let{validBytes(AtomicFile(it))?.contentEquals(bytes)}==true)return
+  val file=AtomicFile(File(directory,System.currentTimeMillis().toString()+"-"+java.util.UUID.randomUUID()+".json"))
+  writeVerified(file,bytes)
+  existing.drop(7).forEach{AtomicFile(it).delete()}
+ }
  private fun save():Boolean {
   if(recoveryNeeded){lastCommitted?.let{applySnapshot(LayoutCodec.decode(it))};toast("Layout recovery required; changes will not be saved");return false}
   val bytes=runCatching{LayoutCodec.encode(snapshot()).also{LayoutCodec.decode(it)}}.getOrElse{
    lastCommitted?.let{applySnapshot(LayoutCodec.decode(it))};toast("Invalid layout; changes were not saved");return false
+  }
+  val previous=lastCommitted
+  if(previous!=null&&!previous.contentEquals(bytes)&&validBytes(store)!=null){
+   if(runCatching{archivePrevious(previous)}.isFailure){
+    applySnapshot(LayoutCodec.decode(previous));toast("Layout history could not be saved; change cancelled");return false
+   }
   }
   try{writeVerified(store,bytes)}catch(e:Exception){
    lastCommitted?.let{applySnapshot(LayoutCodec.decode(it))}
@@ -493,6 +509,19 @@ class HomeActivity : ComponentActivity() {
   sheet(name,"${list.size} applications"){body,dialog->
    if(!state.locked){
     body.addView(actionRow("folder","Rename folder","Choose a name for this group"){dialog.dismiss();renameFolder(name)})
+    body.addView(gap(6))
+    body.addView(actionRow("apps","Move app out","Place a member on the current home page"){
+     dialog.dismiss()
+     sheet("Move app out",name){members,chooser->
+      for(key in folders[name].orEmpty().toList()){
+       members.addView(actionRow("apps",label(key),"Move to current page"){
+        if(LayoutHousekeeping.moveMember(snapshot(),name,key,state.page)){
+         val ok=save();render();chooser.dismiss();if(ok)toast("App moved to home screen")
+        }else toast("No room on this page or layout is locked")
+       })
+      }
+     }
+    })
     body.addView(gap(8))
    }
    for(key in list.toList()){
@@ -989,6 +1018,8 @@ class HomeActivity : ComponentActivity() {
    body.addView(gap(7))
    body.addView(actionRow("plus","Add a page","More space for your apps"){run{addPage()}})
    body.addView(gap(7))
+   body.addView(actionRow("sort","Manage pages","Reorder or remove empty pages"){run{managePages()}})
+   body.addView(gap(7))
    body.addView(actionRow("apps","Add apps","Choose an app to pin or drag"){run{chooseApp()}})
    body.addView(gap(7))
    body.addView(actionRow("widgets","Manage widgets","Resize or remove existing widgets"){run{manageWidgets()}})
@@ -1013,6 +1044,33 @@ class HomeActivity : ComponentActivity() {
     override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){populate()}
     override fun afterTextChanged(s:android.text.Editable?){}
    });populate()
+  }
+ }
+ private fun managePages(){
+  if(state.locked){toast("Unlock the layout first");return}
+  sheet("Manage pages","Move pages without losing their apps or widgets"){body,dialog->
+   val index=state.page
+   body.addView(heading("Page "+(index+1)+" of "+state.pages.size,18f))
+   body.addView(detail(if(index==state.homePage)"Main home screen" else "Current home screen"))
+   fun move(to:Int){
+    if(LayoutHousekeeping.movePage(snapshot(),index,to)){
+     val ok=save();render();dialog.dismiss();if(ok)managePages()
+    }
+   }
+   if(index>0)body.addView(actionRow("sort","Move left","Keep everything on this page"){move(index-1)})
+   if(index<state.pages.lastIndex)body.addView(actionRow("sort","Move right","Keep everything on this page"){move(index+1)})
+   if(LayoutHousekeeping.canDeletePage(snapshot(),index)){
+    body.addView(actionRow("trash","Delete empty page","No apps or widgets will be removed"){
+     dialog.dismiss()
+     sheet("Delete empty page?","The remaining pages and widgets will be preserved"){confirm,confirmation->
+      confirm.addView(button("Delete empty page"){
+       if(LayoutHousekeeping.deleteEmptyPage(snapshot(),index)){save();render()}
+       confirmation.dismiss()
+      })
+      confirm.addView(button("Cancel"){confirmation.dismiss()})
+     }
+    })
+   }else body.addView(detail("Only empty pages can be deleted. At least one page must remain."))
   }
  }
  private fun addPage(){
@@ -1151,7 +1209,10 @@ class HomeActivity : ComponentActivity() {
  }
  private fun startWidgetListening(){
   if(widgetListening)return
-  runCatching{host.startListening();widgetListening=true}
+  runCatching{host.startListening();widgetListening=true
+    widgetSizes.clear()
+    activeWidgets.forEach{widget->widget.post{if(widgetListening&&widget.isAttachedToWindow)reportWidgetSize(widget)}}
+   }
    .onFailure{android.util.Log.w("FWWidget","startListening failed",it)}
  }
  private fun initialWidgetDimensions(info:android.appwidget.AppWidgetProviderInfo):Pair<Int,Int>{
@@ -1188,14 +1249,14 @@ class HomeActivity : ComponentActivity() {
  }
  @Suppress("DEPRECATION")
  private fun reportWidgetSize(widget:AppWidgetHostView){
-  if(!widget.isAttachedToWindow||widget.width<=1||widget.height<=1)return
+  if(!widgetListening||!widget.isAttachedToWindow||widget.width<=1||widget.height<=1)return
   val id=widget.appWidgetId
   val width=widgetDp(widget.width).coerceAtLeast(1)
   val height=widgetDp(widget.height).coerceAtLeast(1)
   if(widgetSizes[id]==(width to height))return
   runCatching{
    val options=Bundle().apply{putInt(AppWidgetManager.OPTION_APPWIDGET_HOST_CATEGORY,android.appwidget.AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN)}
-   if(Build.VERSION.SDK_INT>=31)widget.updateAppWidgetSize(options,listOf(android.util.SizeF(width.toFloat(),height.toFloat())))
+   if(Build.VERSION.SDK_INT>=31)widget.updateAppWidgetSize(options,listOf(android.util.SizeF(widget.width/resources.displayMetrics.density,widget.height/resources.displayMetrics.density)))
    else widget.updateAppWidgetSize(options,width,height,width,height)
    widgetSizes[id]=width to height;widgetHostErrors.remove(id)
   }.onFailure{error->widgetHostErrors[id]="Widget size reporting failed";android.util.Log.w("FWWidget","Size update failed for "+id,error)}
@@ -1231,7 +1292,7 @@ class HomeActivity : ComponentActivity() {
   var width=if(horizontal)wRange.clamp(widgetWidths[id] ?: available)else (widgetWidths[id] ?: available).coerceIn(48,available)
   var height=if(vertical)hRange.clamp(widgetHeights[id] ?: widgetDp(info.minHeight))else (widgetHeights[id] ?: widgetDp(info.minHeight)).coerceIn(48,1000)
   sheet("Resize widget",info.loadLabel(packageManager)){body,dialog->
-   body.addView(detail("Adjust supported dimensions, or hold the widget on your home screen to move it and resize its edges."))
+   body.addView(detail("Adjust supported dimensions, or hold the widget on your home screen to move it and resize its edges. The widget provider controls font size and internal content; some widgets keep fixed-size text."))
    body.addView(gap(10))
    val sizeText=heading("",15f)
    body.addView(sizeText)
@@ -1513,6 +1574,7 @@ class HomeActivity : ComponentActivity() {
     if(!rm.isRoleHeld(RoleManager.ROLE_HOME))startActivityForResult(rm.createRequestRoleIntent(RoleManager.ROLE_HOME),51) else startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
    }
    entry("plus","Add home page","Create another space for your apps"){addPage()}
+   entry("sort","Manage home pages","Reorder or remove empty pages"){managePages()}
    entry("widgets","Grid columns",state.columns.toString()+" columns"){
     if(state.locked){toast("Unlock the layout first");settings()}
     else AlertDialog.Builder(this).setTitle("Grid columns").setSingleChoiceItems((3..7).map{it.toString()}.toTypedArray(),state.columns-3){d,p->state.columns=p+3;save();render();d.dismiss();settings()}.setNegativeButton("Cancel",null).show()

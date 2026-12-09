@@ -58,3 +58,6 @@ Recognise published alpha releases, compare numeric version codes, FW-themed upd
 
 ## 0.19.0-alpha
 Owner-selected stable-only in-app update checks. Ignore alpha releases; retain themed status and FW Hub installation handoff. Tests reject experimental/draft releases.
+
+## 0.20.0-alpha (candidate)
+Bounded private layout revision history, safe empty-page deletion and reordering, moving folder members to current page, widget size reporting retry and exact dp, housekeeping regression tests. Portable backup/restore and device clock scaling not yet verified or complete.

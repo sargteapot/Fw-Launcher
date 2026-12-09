@@ -1,6 +1,12 @@
 # FW Launcher live handover
 
-## CURRENT HANDOVER — 10 December 2026 (supersedes earlier status entries)
+## CURRENT DEVELOPMENT — twentieth alpha, 10 December 2026
+
+- Candidate 0.20.0-alpha (code 20): private bounded previous-layout history (eight revisions; no historical restore yet), empty-only page deletion with confirmation, page reordering preserving default/current and widget page indices, move individual folder members to current page with duplicate/full-page/lock safety. Existing schema, preferences and widget bindings unchanged. Added housekeeping JVM regression tests. Existing atomic primary/recovery still authoritative; history is not a portable backup and old widget IDs may be invalid.
+- Owner screenshot: clock text is tiny despite larger background. Size notifications retry when listening restarts and send exact measured dp on modern Android. Provider controls RemoteViews text size; actual clock scaling is NOT verified/fixed. Compare same clock in Nova and identify provider; consider native FW clock with adjustable typography if needed. No provider modification or forced view scaling.
+- Portable export/import including prefs and widget rebinding, historical restore UI, cross-page widget moves, deeper performance and styling work remain outstanding. Device QA and CI/signing verification pending. Keep Nova as fallback. Existing stable-only update policy, signing and Hub untouched.
+
+## CURRENT HANDOVER — 10 December 2026 (verified nineteenth-alpha baseline)
 
 ### Verified baseline
 - FW Launcher, native Android/Kotlin, package nz.co.fordwalls.launcher. Repository https://github.com/sargteapot/Fw-Launcher. Current signed release v0.19.0-alpha (versionCode 19), source commit b33ebb75bd48653e7d6b3fe95480010db65b0bb0. Signed workflow 48422164790 and Android CI 48422164863 both completed successfully. APK and SHA-256 sidecar published: https://github.com/sargteapot/Fw-Launcher/releases/tag/v0.19.0-alpha. APK 5,066,245 bytes. Pinned certificate matches fw-app.json. Fifteen JVM test classes; debug and release lint/build passed. No Android instrumentation test or physical-device benchmark run by assistant. Owner says launcher feels good; exact installed version and every gesture/provider not independently verified.
