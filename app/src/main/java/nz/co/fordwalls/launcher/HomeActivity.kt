@@ -135,6 +135,7 @@ class HomeActivity : ComponentActivity() {
  private val widgetPositions=mutableMapOf<Int,WidgetPosition>()
  private val widgetRects=linkedMapOf<Int,WidgetBox>()
  private var workspace:FrameLayout?=null
+ private var widgetGrid:WidgetGrid?=null
  private var widgetOutline:WidgetEditOutline?=null
  private var selectedWidget:Int?=null
  private var widgetGesture:WidgetGesture?=null
@@ -900,7 +901,7 @@ class HomeActivity : ComponentActivity() {
   state.normalize()
   clearFolderHover();highlight(null)
   tileMetrics=null
-  activeWidgets.clear();widgetRects.clear();workspace=null;widgetOutline=null;homeScroll=null;dropSlots.clear();drawerRefresh=null;drawerGrid=null;drawerDismissAllowed=false
+  activeWidgets.clear();widgetRects.clear();workspace=null;widgetGrid=null;widgetOutline=null;homeScroll=null;dropSlots.clear();drawerRefresh=null;drawerGrid=null;drawerDismissAllowed=false
   if(drawer||state.locked||widgets.none{it.first==state.page&&it.second==selectedWidget})selectedWidget=null
   val first=!::root.isInitialized
   if(first){
@@ -935,6 +936,7 @@ class HomeActivity : ComponentActivity() {
    if(plan==lastPlan&&workspaceWidth==lastWidth)return
    lastPlan=plan;lastWidth=workspaceWidth
    canvasHeight=plan.totalHeight
+   val snapGrid=WidgetGrid(workspaceWidth,state.columns,plan);widgetGrid=snapGrid
    canvas.layoutParams=FrameLayout.LayoutParams(-1,canvasHeight)
    highlight(null);dropSlots.removeAll{!it.dock};gridHolder.removeAllViews()
    gridHolder.addView(grid(occupied,state.columns,plan),LinearLayout.LayoutParams(-1,plan.totalHeight))
@@ -959,8 +961,9 @@ class HomeActivity : ComponentActivity() {
     val width=(widgetWidths[id]?.let{dp(it)} ?: workspaceWidth).coerceIn(1,workspaceWidth)
     val height=dp(widgetHeights[id] ?: widgetDp(info.minHeight).coerceIn(48,1000)).coerceIn(1,canvasHeight)
     val pos=widgetPositions[id]
-    val box=if(pos!=null)WidgetPlacement.place(pos,width,height,workspaceWidth,canvasHeight)
-    else WidgetPlacement.initial(width,height,workspaceWidth,canvasHeight,avoid,dp(24))
+    val limits=widgetLimits(info,workspaceWidth,canvasHeight)
+    val box=if(pos!=null)snapGrid.snap(WidgetPlacement.place(pos,width,height,workspaceWidth,canvasHeight),limits[0],limits[1],limits[2],limits[3])
+    else snapGrid.initial(WidgetBox(0,0,width,height),limits[0],limits[1],limits[2],limits[3],avoid)
     widgetRects[id]=box;avoid.add(box)
     w.layoutParams=FrameLayout.LayoutParams(box.width,box.height).apply{leftMargin=box.x;topMargin=box.y}
    }
@@ -1025,7 +1028,7 @@ class HomeActivity : ComponentActivity() {
    body.addView(gap(7))
    body.addView(actionRow("apps","Add apps","Choose an app to pin or drag"){run{chooseApp()}})
    body.addView(gap(7))
-   body.addView(actionRow("widgets","Manage widgets","Resize or remove existing widgets"){run{manageWidgets()}})
+   body.addView(actionRow("widgets","Manage widgets","Resize on the grid or remove widgets"){run{manageWidgets()}})
    body.addView(gap(7))
    body.addView(actionRow(if(state.locked)"unlock" else "lock",if(state.locked)"Unlock layout" else "Lock layout",if(state.locked)"Allow editing" else "Prevent accidental changes"){run{state.locked=!state.locked;save();render()}})
   }
@@ -1175,6 +1178,13 @@ class HomeActivity : ComponentActivity() {
   }
   return false
  }
+ private fun widgetLimits(info:android.appwidget.AppWidgetProviderInfo,width:Int,height:Int):IntArray{
+  val minW=(if(info.minResizeWidth>0)info.minResizeWidth else info.minWidth).coerceIn(1,width)
+  val minH=(if(info.minResizeHeight>0)info.minResizeHeight else info.minHeight).coerceIn(1,height)
+  val maxW=if(Build.VERSION.SDK_INT>=31&&info.maxResizeWidth>0)info.maxResizeWidth.coerceIn(minW,width)else width
+  val maxH=if(Build.VERSION.SDK_INT>=31&&info.maxResizeHeight>0)info.maxResizeHeight.coerceIn(minH,height)else height
+  return intArrayOf(minW,minH,maxW,maxH)
+ }
  private fun updateWidgetGesture(g:WidgetGesture,rawX:Float,rawY:Float){
   val canvas=workspace ?: return
   if(canvas.width<=0||canvas.height<=0)return
@@ -1182,11 +1192,9 @@ class HomeActivity : ComponentActivity() {
   val dx=(x-g.startX).toInt();val dy=(y-g.startY).toInt()
   if(g.gripX==0&&g.gripY==0&&updateTrash(rawX,rawY,abs(dx)>dp(8)||abs(dy)>dp(8)))return
   val info=manager.getAppWidgetInfo(g.id) ?: return
-  val minW=(if(info.minResizeWidth>0)info.minResizeWidth else info.minWidth).coerceIn(1,canvas.width)
-  val minH=(if(info.minResizeHeight>0)info.minResizeHeight else info.minHeight).coerceIn(1,canvas.height)
-  val maxW=if(Build.VERSION.SDK_INT>=31&&info.maxResizeWidth>0)info.maxResizeWidth.coerceIn(minW,canvas.width)else canvas.width
-  val maxH=if(Build.VERSION.SDK_INT>=31&&info.maxResizeHeight>0)info.maxResizeHeight.coerceIn(minH,canvas.height)else canvas.height
-  g.current=WidgetPlacement.adjust(g.original,dx,dy,g.gripX,g.gripY,canvas.width,canvas.height,minW,minH,maxW,maxH)
+  val limits=widgetLimits(info,canvas.width,canvas.height)
+  val target=WidgetPlacement.adjust(g.original,dx,dy,g.gripX,g.gripY,canvas.width,canvas.height,limits[0],limits[1],limits[2],limits[3])
+  g.current=widgetGrid?.adjust(g.original,target,g.gripX,g.gripY,limits[0],limits[1],limits[2],limits[3]) ?: target
   widgetViews[g.id]?.apply{
    translationX=(g.current.x-g.original.x).toFloat();translationY=(g.current.y-g.original.y).toFloat()
    alpha=if(g.gripX!=0||g.gripY!=0).60f else 1f
@@ -1204,9 +1212,18 @@ class HomeActivity : ComponentActivity() {
   if(delete){removeWidget(g.id);refreshAfterDrag=false;return}
   if(commit&&!overTrash&&canvas!=null&&g.current!=g.original){
    widgetPositions[g.id]=WidgetPlacement.position(g.current,canvas.width,canvas.height)
-   if(g.current.width!=g.original.width)widgetWidths[g.id]=widgetDp(g.current.width).coerceIn(48,1000)
-   if(g.current.height!=g.original.height)widgetHeights[g.id]=widgetDp(g.current.height).coerceIn(48,1000)
-   save();render()
+   widgetWidths[g.id]=widgetDp(g.current.width).coerceIn(48,1000)
+   widgetHeights[g.id]=widgetDp(g.current.height).coerceIn(48,1000)
+   if(save()&&!refreshAfterDrag){
+    // Keep the native host attached across a resize so provider updates and onLayout
+    // reach the same view without waiting for an activity restart.
+    widgetRects[g.id]=g.current
+    widgetViews[g.id]?.apply{
+     layoutParams=FrameLayout.LayoutParams(g.current.width,g.current.height).apply{leftMargin=g.current.x;topMargin=g.current.y}
+     requestLayout();invalidate()
+    }
+    syncWidgetOutline()
+   }else render()
   }else if(refreshAfterDrag)render() else syncWidgetOutline()
   refreshAfterDrag=false
  }
@@ -1318,55 +1335,10 @@ class HomeActivity : ComponentActivity() {
  }
  private fun widgetDp(px:Int)=kotlin.math.ceil(px/resources.displayMetrics.density.toDouble()).toInt()
  private fun resizeWidget(id:Int){
-  val info=manager.getAppWidgetInfo(id) ?: return
-  val horizontal=info.resizeMode and android.appwidget.AppWidgetProviderInfo.RESIZE_HORIZONTAL!=0
-  val vertical=info.resizeMode and android.appwidget.AppWidgetProviderInfo.RESIZE_VERTICAL!=0
-  if(!horizontal&&!vertical){toast("This widget does not support resizing");return}
-  val available=widgetDp(homeScroll?.width?.takeIf{it>0} ?: (resources.displayMetrics.widthPixels-dp(20))).coerceIn(48,1000)
-  val widthLimit=if(Build.VERSION.SDK_INT>=31&&info.maxResizeWidth>0)widgetDp(info.maxResizeWidth).coerceIn(48,available)else available
-  val heightLimit=if(Build.VERSION.SDK_INT>=31&&info.maxResizeHeight>0)widgetDp(info.maxResizeHeight).coerceIn(48,1000)else 1000
-  val minWidth=widgetDp(if(info.minResizeWidth>0)info.minResizeWidth else info.minWidth).coerceIn(48,widthLimit)
-  val minHeight=widgetDp(if(info.minResizeHeight>0)info.minResizeHeight else info.minHeight).coerceIn(48,heightLimit)
-  val wRange=WidgetResizeRange(minWidth,widthLimit)
-  val hRange=WidgetResizeRange(minHeight,heightLimit)
-  var width=if(horizontal)wRange.clamp(widgetWidths[id] ?: available)else (widgetWidths[id] ?: available).coerceIn(48,available)
-  var height=if(vertical)hRange.clamp(widgetHeights[id] ?: widgetDp(info.minHeight))else (widgetHeights[id] ?: widgetDp(info.minHeight)).coerceIn(48,1000)
-  sheet("Resize widget",info.loadLabel(packageManager)){body,dialog->
-   body.addView(detail("Adjust supported dimensions, or hold the widget on your home screen to move it and resize its edges. The widget provider controls font size and internal content; some widgets keep fixed-size text."))
-   body.addView(gap(10))
-   val sizeText=heading("",15f)
-   body.addView(sizeText)
-   val previewFrame=FrameLayout(this).apply{background=shape(panel,14,line)}
-   val preview=View(this).apply{background=shape(Color.argb(65,128,186,255),12,blue)}
-   previewFrame.addView(preview,FrameLayout.LayoutParams(dp(48),dp(48),Gravity.CENTER))
-   body.addView(previewFrame,LinearLayout.LayoutParams(-1,dp(160)))
-   fun update(){
-    sizeText.text="$width × $height dp"
-    val scale=minOf(dp(260).toFloat()/dp(available).coerceAtLeast(1),dp(144).toFloat()/dp(height).coerceAtLeast(1))
-    preview.layoutParams=FrameLayout.LayoutParams((dp(width)*scale).toInt().coerceAtLeast(1),(dp(height)*scale).toInt().coerceAtLeast(1),Gravity.CENTER)
-   }
-   fun control(title:String,range:WidgetResizeRange,current:Int,changed:(Int)->Unit){
-    body.addView(sectionLabel(title))
-    body.addView(SeekBar(this).apply{
-     max=range.max-range.min;progress=range.clamp(current)-range.min
-     contentDescription=title;progressTintList=ColorStateList.valueOf(blue);thumbTintList=ColorStateList.valueOf(blue)
-     setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
-      override fun onStartTrackingTouch(seekBar:SeekBar){}
-      override fun onStopTrackingTouch(seekBar:SeekBar){}
-      override fun onProgressChanged(seekBar:SeekBar,progress:Int,fromUser:Boolean){if(fromUser){changed(range.min+progress);update()}}
-     })
-    })
-   }
-   if(horizontal)control("WIDTH",wRange,width){width=it}
-   if(vertical)control("HEIGHT",hRange,height){height=it}
-   body.addView(gap(8))
-   body.addView(button("Apply size"){
-    if(horizontal){if(width==available)widgetWidths.remove(id)else widgetWidths[id]=width}
-    if(vertical)widgetHeights[id]=height
-    val ok=save();render();if(ok)dialog.dismiss()
-   })
-   update()
-  }
+  if(state.locked){toast("Unlock the layout first");return}
+  if(!canResize(id,android.appwidget.AppWidgetProviderInfo.RESIZE_HORIZONTAL)&&!canResize(id,android.appwidget.AppWidgetProviderInfo.RESIZE_VERTICAL)){toast("This widget does not support resizing");return}
+  selectedWidget=id;syncWidgetOutline()
+  toast("Drag the blue handles to resize by grid cells")
  }
  private fun removeWidget(id:Int){
   if(state.locked){toast("Unlock the layout first");return}
@@ -1398,7 +1370,7 @@ class HomeActivity : ComponentActivity() {
     body.addView(gap(7))
     body.addView(actionRow("resize","Move on home screen","Drag the widget or its resize handles"){dialog.dismiss();selectedWidget=id;syncWidgetOutline()})
     body.addView(gap(7))
-    if(resizable)body.addView(actionRow("resize","Resize","Adjust supported width and height"){dialog.dismiss();resizeWidget(id)})
+    if(resizable)body.addView(actionRow("resize","Resize","Drag resize handles to snap to grid"){dialog.dismiss();resizeWidget(id)})
     body.addView(gap(7))
     body.addView(actionRow("remove","Remove widget","Remove from this home screen"){
      dialog.dismiss()

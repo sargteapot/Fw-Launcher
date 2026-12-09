@@ -5,8 +5,9 @@ import android.appwidget.AppWidgetHostView
 import android.appwidget.AppWidgetProviderInfo
 import android.content.Context
 import android.graphics.Color
-import android.graphics.Outline
-import android.view.ViewOutlineProvider
+import android.graphics.Canvas
+import android.graphics.Path
+import android.graphics.RectF
 import android.view.Gravity
 import android.view.View
 import android.widget.RemoteViews
@@ -19,16 +20,23 @@ class FwWidgetHost(context:Context,hostId:Int):AppWidgetHost(context,hostId){
 class FwWidgetView(context:Context):AppWidgetHostView(context){
  var contentRevision=0L
   private set
- private val roundedOutline=object:ViewOutlineProvider(){
-  override fun getOutline(view:View,outline:Outline){
-   val radius=WidgetRefreshPolicy.cornerRadius(16f*view.resources.displayMetrics.density,view.width,view.height)
-   outline.setRoundRect(0,0,view.width,view.height,radius)
-  }
+ private var rounded=true
+ private val clipPath=Path()
+ private fun rebuildClip(){
+  val radius=WidgetRefreshPolicy.cornerRadius(20f*resources.displayMetrics.density,width,height)
+  clipPath.reset()
+  clipPath.addRoundRect(RectF(0f,0f,width.toFloat(),height.toFloat()),radius,radius,Path.Direction.CW)
+ }
+ override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
+  super.onSizeChanged(w,h,oldw,oldh);rebuildClip()
  }
  fun setRoundedCorners(enabled:Boolean){
-  if(enabled){outlineProvider=roundedOutline;clipToOutline=true}
-  else {clipToOutline=false;outlineProvider=ViewOutlineProvider.BACKGROUND}
-  invalidateOutline()
+  rounded=enabled;rebuildClip();invalidate()
+ }
+ override fun draw(canvas:Canvas){
+  if(!rounded||width<=0||height<=0){super.draw(canvas);return}
+  val saved=canvas.save()
+  try{canvas.clipPath(clipPath);super.draw(canvas)}finally{canvas.restoreToCount(saved)}
  }
  var status:String="Waiting for widget content"
   private set

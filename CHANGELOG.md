@@ -64,3 +64,6 @@ Bounded private layout revision history, safe empty-page deletion and reordering
 
 ## 0.21.0-alpha (candidate)
 Native widget resize refresh: exact measured-size cache, deferred post-layout reporting, one guarded options retry, and optional rounded host clipping with matching editing outline. No custom widgets, provider hacks or additional permissions. Device testing pending.
+
+## 0.22.0-alpha (candidate)
+Snap widget placement, moves and resizing to measured home-grid cells; preserve provider limits and native widget bindings. Apply committed size to the attached host and clip the entire native widget with optional rounded corners. Grid regression tests; device refresh and visual QA pending.

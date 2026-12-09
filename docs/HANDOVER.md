@@ -1,6 +1,12 @@
 # FW Launcher live handover
 
-## CURRENT DEVELOPMENT — twenty-first alpha, 10 December 2026
+## CURRENT DEVELOPMENT — twenty-second alpha, 10 December 2026
+
+- Owner reports 0.21 widget content still needs switching apps and rounded appearance not noticeable. 0.21 signed release and CI both passed (48428271565, 48428271617); physical behaviour not fixed. Candidate 0.22.0-alpha (code 22) uses actual home grid column/row boundaries for widget placement, movement and resizing, including nonuniform remainder pixels; preview snaps, resize anchors opposite edge, and provider limits remain enforced with an unsnapped fallback when no valid cell span exists. Existing saved free-position geometry is read unchanged and visually snapped on render; edits persist via existing schema, no widget IDs deleted. Existing overlaps may remain, no icon displacement. New placements prefer free space. Manage widgets Resize opens grid handles instead of free-size sliders.
+- Successful drag commit updates the attached native host layout directly rather than rebuilding the workspace, with existing guarded size retry retained. Round clipping now wraps the complete native view draw using a cached path (20dp), with existing off switch and no forced background/padding. Actual Samsung clock update and corner appearance remain unverified. Added pure grid tests. No new permission, dependency, signer or Hub changes. Build/signing pending; no stable release.
+- Portable backup/restore, device QA and further performance work remain outstanding.
+
+## PREVIOUS DEVELOPMENT — twenty-first alpha, 10 December 2026
 
 - Owner confirmed native clock text grew but full responsive content/date/seconds only appeared after opening another app and returning. User approved immediate native refresh and subtle FW polish. Candidate v0.21.0-alpha (code 21): report actual measured pixel changes after layout, request layout/invalidate and perform one delayed native size-options retry only if the same visible widget has received no newer content; cancel on removal, replacement, subsequent resize and activity stop. No provider-specific broadcasts, polling, new permissions or widget rebinding. Rounded 16dp host clipping by default, no added background or padding, matching blue editing outline; Settings > Rounded widget corners disables clipping. Provider rendering and interactions remain native. Regression tests cover retry decision and small-widget corner radius. Actual clock response and clipping on physical Samsung not yet verified. Build/signing pending. No FW Hub changes or stable publication.
 - Existing portable backup/restore and performance backlog remains unchanged.
