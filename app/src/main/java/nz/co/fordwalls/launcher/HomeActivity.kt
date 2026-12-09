@@ -13,6 +13,12 @@ import android.content.pm.PackageManager
 import android.content.ClipData
 import android.view.DragEvent
 import android.app.AlertDialog
+import android.app.Dialog
+import android.graphics.drawable.ColorDrawable
+import android.graphics.drawable.RippleDrawable
+import android.content.res.ColorStateList
+import android.view.WindowManager
+import android.text.TextUtils
 import android.app.role.RoleManager
 import android.appwidget.AppWidgetHost
 import android.appwidget.AppWidgetManager
@@ -46,6 +52,7 @@ class HomeActivity : ComponentActivity() {
  private val line = Color.rgb(50,66,83)
  private val blue = Color.rgb(128,186,255)
  private val white = Color.rgb(243,245,248)
+ private val muted = Color.rgb(169,184,201)
  private val prefs by lazy { getSharedPreferences("fw", MODE_PRIVATE) }
  private val store by lazy { AtomicFile(File(filesDir,"layout.json")) }
  private val recoveryStore by lazy { AtomicFile(File(filesDir,"layout-recovery.json")) }
@@ -121,7 +128,7 @@ class HomeActivity : ComponentActivity() {
     if(direction!=0){
      val cancel=MotionEvent.obtain(event);cancel.action=MotionEvent.ACTION_CANCEL;super.dispatchTouchEvent(cancel);cancel.recycle()
      gestureAllowed=false
-     if(direction==2)openDrawer() else {state.next(direction);save();render()}
+     if(direction==2)openDrawer() else {state.next(direction);render()}
      return true
     }
     gestureAllowed=false
@@ -133,8 +140,65 @@ class HomeActivity : ComponentActivity() {
  private fun dp(n:Int)=(n*resources.displayMetrics.density).toInt()
  private fun shape(color:Int,r:Int=16,stroke:Int=Color.TRANSPARENT)=GradientDrawable().apply { setColor(color);cornerRadius=dp(r).toFloat();if(stroke!=Color.TRANSPARENT)setStroke(dp(1),stroke) }
  private fun text(s:String,size:Float=14f)=TextView(this).apply { text=s; textSize=size; setTextColor(white); gravity=Gravity.CENTER }
+ private fun touchSurface(color:Int,r:Int=16,stroke:Int=Color.TRANSPARENT)=RippleDrawable(ColorStateList.valueOf(Color.argb(42,128,186,255)),shape(color,r,stroke),shape(Color.WHITE,r))
+ private fun heading(s:String,size:Float=18f)=text(s,size).apply{gravity=Gravity.START;typeface=Typeface.create("sans-serif-medium",Typeface.NORMAL)}
+ private fun detail(s:String)=text(s,12f).apply{gravity=Gravity.START;setTextColor(muted)}
+ private fun sectionLabel(s:String)=detail(s).apply{setTextColor(blue);typeface=Typeface.DEFAULT_BOLD;letterSpacing=.10f;setPadding(dp(4),dp(16),dp(4),dp(8))}
+ private fun gap(height:Int)=View(this).apply{layoutParams=LinearLayout.LayoutParams(1,dp(height))}
+ private fun brandHeader(title:String,subtitle:String):LinearLayout{
+  val r=row()
+  val art=ImageView(this).apply{setImageResource(R.drawable.fw_launcher_brand);scaleType=ImageView.ScaleType.FIT_CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}
+  r.addView(art,LinearLayout.LayoutParams(dp(48),dp(48)).apply{marginEnd=dp(12)})
+  val labels=col();labels.addView(heading(title,20f));labels.addView(detail(subtitle))
+  r.addView(labels,LinearLayout.LayoutParams(0,-2,1f));return r
+ }
+ private fun actionRow(glyph:String,title:String,subtitle:String="",action:()->Unit):View{
+  val r=row().apply{background=touchSurface(panel,14,line);setPadding(dp(12),dp(10),dp(12),dp(10));minimumHeight=dp(58);isClickable=true;isFocusable=true;contentDescription=if(subtitle.isEmpty())title else "$title, $subtitle";setOnClickListener{action()}}
+  val icon=FwGlyph(this,glyph,blue)
+  r.addView(icon,LinearLayout.LayoutParams(dp(24),dp(24)).apply{marginEnd=dp(14)})
+  val labels=col();labels.addView(heading(title,15f));if(subtitle.isNotEmpty())labels.addView(detail(subtitle))
+  r.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
+  r.addView(FwGlyph(this,"chevron",muted),LinearLayout.LayoutParams(dp(18),dp(18)))
+  return r
+ }
+ private fun actionTile(glyph:String,title:String,action:()->Unit):View{
+  val v=col().apply{gravity=Gravity.CENTER;background=touchSurface(Color.rgb(24,47,70),18,Color.rgb(47,81,111));setPadding(dp(5),dp(14),dp(5),dp(12));minimumHeight=dp(86);isClickable=true;isFocusable=true;contentDescription=title;setOnClickListener{action()}}
+  v.addView(FwGlyph(this,glyph,blue),LinearLayout.LayoutParams(dp(26),dp(26)))
+  v.addView(text(title,13f).apply{setPadding(0,dp(7),0,0);maxLines=2})
+  return v
+ }
+ private fun sheet(title:String,subtitle:String,build:(LinearLayout,Dialog)->Unit){
+  if(isFinishing||isDestroyed)return
+  val dialog=Dialog(this)
+  val surface=col().apply{background=shape(navy,24,line);setPadding(dp(16),dp(10),dp(16),dp(14))}
+  val handle=View(this).apply{background=shape(line,4)}
+  surface.addView(handle,LinearLayout.LayoutParams(dp(38),dp(4)).apply{gravity=Gravity.CENTER_HORIZONTAL;bottomMargin=dp(14)})
+  surface.addView(brandHeader(title,subtitle))
+  surface.addView(gap(14))
+  val body=col()
+  val scroll=ScrollView(this).apply{isFillViewport=false;isVerticalScrollBarEnabled=false;addView(body)}
+  surface.addView(scroll,LinearLayout.LayoutParams(-1,-2))
+  build(body,dialog)
+  surface.addView(gap(8))
+  surface.addView(button("Done"){dialog.dismiss()})
+  dialog.setContentView(surface)
+  dialog.window?.apply{
+   setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+   addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+   setDimAmount(.38f)
+   setGravity(Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL)
+  }
+  dialog.show()
+  val screen=resources.displayMetrics
+  val maxWidth=minOf(screen.widthPixels-dp(16),dp(520)).coerceAtLeast(dp(200))
+  val cap=(screen.heightPixels*.80f).toInt()
+  dialog.window?.setLayout(maxWidth,WindowManager.LayoutParams.WRAP_CONTENT)
+  surface.measure(View.MeasureSpec.makeMeasureSpec(maxWidth,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED))
+  if(surface.measuredHeight>cap){val excess=surface.measuredHeight-cap;scroll.layoutParams=LinearLayout.LayoutParams(-1,(scroll.measuredHeight-excess).coerceAtLeast(dp(96)));dialog.window?.setLayout(maxWidth,WindowManager.LayoutParams.WRAP_CONTENT)}
+ }
+
  private fun button(s:String, action:()->Unit)=Button(this).apply {
-  text=s; isAllCaps=false; setTextColor(white); background=shape(panel,14,line); minHeight=dp(48);setPadding(dp(8),dp(4),dp(8),dp(4))
+  text=s; isAllCaps=false; setTextColor(white); background=touchSurface(panel,14,line); minHeight=dp(48);setPadding(dp(8),dp(4),dp(8),dp(4))
   setOnClickListener { action() }
  }
  private fun row()=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
@@ -224,7 +288,7 @@ class HomeActivity : ComponentActivity() {
   val drawable=app?.let { runCatching { packageManager.getActivityIcon(it.component) }.getOrNull() }
   if(drawable!=null) {icon.setImageDrawable(drawable);cell.addView(icon,LinearLayout.LayoutParams(dp(prefs.getInt("iconSize",45)),dp(prefs.getInt("iconSize",45))))}
   else cell.addView(text(if(key.startsWith("folder:")) "▦" else "?",32f),LinearLayout.LayoutParams(dp(prefs.getInt("iconSize",45)),dp(prefs.getInt("iconSize",45))))
-  cell.addView(text(label(key),12f).apply{maxLines=2; setShadowLayer(3f,0f,1f,Color.BLACK)})
+  cell.addView(text(label(key),12f).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END;setPadding(0,dp(3),0,0);if(!fromDrawer)setShadowLayer(3f,0f,1f,Color.BLACK)})
   cell.contentDescription=label(key)
   cell.setOnClickListener{launch(key)}
   cell.setOnLongClickListener{
@@ -289,7 +353,7 @@ class HomeActivity : ComponentActivity() {
    }
    DragEvent.ACTION_DRAG_ENDED->{
     highlight(null);dragging=false
-    if(!event.result && !item.fromDrawer && !drawer) root.post{homeMenu(item.key,item.dock)}
+    if(!event.result && !drawer) root.post{render();if(!item.fromDrawer)homeMenu(item.key,item.dock)}
     return true
    }
   }
@@ -416,18 +480,45 @@ class HomeActivity : ComponentActivity() {
  }
  private fun homeOptions(){
   if(drawer||dragging)return
-  val choices=arrayOf("Widgets","Wallpaper","Set this page as Home"+(if(state.page==state.homePage)"  ✓" else ""),"Add home page","Add apps","Manage widgets","Launcher settings")
-  AlertDialog.Builder(this).setTitle("FW Launcher  •  Home").setItems(choices){_,i->
-   when(i){
-    0->pickWidget()
-    1->changeWallpaper()
-    2->{if(state.locked){toast("Unlock the layout first");return@setItems};state.homePage=state.page;if(save())toast("This page is now your main home screen");render()}
-    3->addPage()
-    4->openDrawer()
-    5->manageWidgets()
-    6->settings()
+  sheet("Personalise","Page "+(state.page+1)+" of "+state.pages.size+(if(state.page==state.homePage)"  •  Main home" else "")){body,dialog->
+   fun run(action:()->Unit){dialog.dismiss();action()}
+   val quick=row()
+   addEqual(quick,actionTile("widgets","Widgets"){run{pickWidget()}})
+   addEqual(quick,actionTile("wallpaper","Wallpaper"){run{changeWallpaper()}})
+   addEqual(quick,actionTile("settings","Settings"){run{settings()}})
+   body.addView(quick)
+   body.addView(sectionLabel("HOME SCREEN"))
+   body.addView(actionRow("home",if(state.page==state.homePage)"Main home screen" else "Set as main home",if(state.page==state.homePage)"This is your default page" else "Return here with the Home gesture"){
+    run{if(state.locked)toast("Unlock the layout first")else{state.homePage=state.page;if(save())toast("Main home screen saved");render()}}
+   })
+   body.addView(gap(7))
+   body.addView(actionRow("plus","Add a page","More space for your apps"){run{addPage()}})
+   body.addView(gap(7))
+   body.addView(actionRow("apps","Add apps","Choose an app to pin or drag"){run{chooseApp()}})
+   body.addView(gap(7))
+   body.addView(actionRow("widgets","Manage widgets","Resize or remove existing widgets"){run{manageWidgets()}})
+   body.addView(gap(7))
+   body.addView(actionRow(if(state.locked)"unlock" else "lock",if(state.locked)"Unlock layout" else "Lock layout",if(state.locked)"Allow editing" else "Prevent accidental changes"){run{state.locked=!state.locked;save();render()}})
+  }
+ }
+ private fun chooseApp(){
+  if(state.locked){toast("Unlock the layout first");return}
+  sheet("Add apps","Tap an app to add it to this page"){body,dialog->
+   val search=EditText(this).apply{hint="Find an app";setSingleLine();setTextColor(white);setHintTextColor(muted);background=shape(panel,14,line);setPadding(dp(14),dp(8),dp(14),dp(8));minHeight=dp(48)}
+   body.addView(search);body.addView(gap(8))
+   val list=col();body.addView(list)
+   fun populate(){
+    list.removeAllViews()
+    apps.filter{it.label.contains(search.text.toString(),true)}.forEach{app->
+     list.addView(actionRow("apps",app.label){if(state.add(app.key)){val saved=save();render();if(saved)dialog.dismiss()}else toast("Already on this page or no room")});list.addView(gap(5))
+    }
    }
-  }.setNegativeButton("Close",null).show()
+   search.addTextChangedListener(object:android.text.TextWatcher{
+    override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+    override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){populate()}
+    override fun afterTextChanged(s:android.text.Editable?){}
+   });populate()
+  }
  }
  private fun addPage(){
   if(state.locked){toast("Unlock the layout first");return}
@@ -463,10 +554,14 @@ class HomeActivity : ComponentActivity() {
   }.setNegativeButton("Close",null).show()
  }
  private fun renderDrawer() {
-  val bar=row();addEqual(bar,button("Home"){closeDrawer()});addEqual(bar,text("FW Launcher",20f).apply{setTextColor(blue);typeface=Typeface.DEFAULT_BOLD});root.addView(bar)
+  val bar=row().apply{setPadding(dp(3),dp(6),dp(3),dp(12))}
+  bar.addView(brandHeader("Applications","Your apps, your way"),LinearLayout.LayoutParams(0,-2,1f))
+  val homeIcon=FwGlyph(this,"home",blue).apply{background=touchSurface(panel,14,line);contentDescription="Return to home";isClickable=true;isFocusable=true;setOnClickListener{closeDrawer()};setPadding(dp(12),dp(12),dp(12),dp(12))}
+  bar.addView(homeIcon,LinearLayout.LayoutParams(dp(48),dp(48)))
+  root.addView(bar)
   val search=EditText(this).apply{hint="Search applications";setSingleLine();setTextColor(white);setHintTextColor(Color.rgb(169,184,201));background=shape(panel,16,line);setPadding(dp(14),dp(10),dp(14),dp(10));minHeight=dp(48)}
   root.addView(search)
-  val tabs=row();root.addView(tabs)
+  val tabs=row().apply{setPadding(0,dp(6),0,dp(6))};root.addView(tabs)
   val empty=text("",14f).apply{visibility=View.GONE;setPadding(dp(8),dp(20),dp(8),dp(20))}
   root.addView(empty)
   val grid=GridView(this).apply{numColumns=state.columns;verticalSpacing=dp(4);horizontalSpacing=dp(4);stretchMode=GridView.STRETCH_COLUMN_WIDTH}
@@ -498,7 +593,7 @@ class HomeActivity : ComponentActivity() {
    if(prefs.getBoolean("frequentTab",true))choices.add(1 to "Frequent")
    if(prefs.getBoolean("recentTab",true))choices.add(2 to "New & updated")
    if(choices.none{it.first==drawerTab})drawerTab=0
-   choices.forEach{(id,name)->addEqual(tabs,button(name){drawerTab=id;showTabs();populate()}.apply{if(id==drawerTab){setTextColor(blue);background=shape(Color.rgb(21,57,92),14,blue)}})}
+   choices.forEach{(id,name)->addEqual(tabs,button(name){drawerTab=id;showTabs();populate()}.apply{textSize=12f;maxLines=2;isSelected=id==drawerTab;if(id==drawerTab){setTextColor(blue);background=touchSurface(Color.rgb(21,57,92),14,blue)}else{setTextColor(muted);background=touchSurface(Color.TRANSPARENT,14)}})}
   }
   search.addTextChangedListener(object:android.text.TextWatcher{
    override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
@@ -531,14 +626,36 @@ class HomeActivity : ComponentActivity() {
   }.setNegativeButton("Close",null).show()
  }
  private fun pickWidget() {
-  if(state.locked || pendingWidget!=-1)return
+  if(state.locked){toast("Unlock the layout first");return}
+  if(pendingWidget!=-1)return
   val providers=manager.installedProviders.sortedBy{it.loadLabel(packageManager).lowercase()}
   if(providers.isEmpty()){toast("No available widgets");return}
-  AlertDialog.Builder(this).setTitle("Choose widget").setItems(providers.map{it.loadLabel(packageManager)}.toTypedArray()){_,i->
-   val p=providers[i];pendingWidget=host.allocateAppWidgetId();pendingPage=state.page
-   if(manager.bindAppWidgetIdIfAllowed(pendingWidget,p.provider)) configureWidget()
-   else runCatching{startActivityForResult(Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,pendingWidget).putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER,p.provider),52)}.onFailure{cancelWidget()}
-  }.show()
+  sheet("Widgets","Choose a widget for your home screen"){body,dialog->
+   val search=EditText(this).apply{hint="Search widgets";setSingleLine();setTextColor(white);setHintTextColor(muted);background=shape(panel,14,line);setPadding(dp(14),dp(8),dp(14),dp(8));minHeight=dp(48)}
+   body.addView(search);body.addView(gap(8))
+   val list=col();body.addView(list)
+   fun populate(){
+    list.removeAllViews()
+    val query=search.text.toString()
+    val matches=providers.filter{it.loadLabel(packageManager).contains(query,true)||it.provider.packageName.contains(query,true)}
+    if(matches.isEmpty())list.addView(detail("No matching widgets"))
+    matches.forEach{p->
+     val appName=runCatching{packageManager.getApplicationLabel(packageManager.getApplicationInfo(p.provider.packageName,0)).toString()}.getOrDefault(p.provider.packageName)
+     val size=if(p.resizeMode!=0)"Resizable" else "Fixed size"
+     list.addView(actionRow("widgets",p.loadLabel(packageManager),"$appName  •  $size"){
+      dialog.dismiss()
+      pendingWidget=host.allocateAppWidgetId();pendingPage=state.page
+      if(manager.bindAppWidgetIdIfAllowed(pendingWidget,p.provider))configureWidget()
+      else runCatching{startActivityForResult(Intent(AppWidgetManager.ACTION_APPWIDGET_BIND).putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID,pendingWidget).putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER,p.provider),52)}.onFailure{cancelWidget()}
+     });list.addView(gap(5))
+    }
+   }
+   search.addTextChangedListener(object:android.text.TextWatcher{
+    override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
+    override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){populate()}
+    override fun afterTextChanged(s:android.text.Editable?){}
+   });populate()
+  }
  }
  private fun configureWidget(){
   val info=manager.getAppWidgetInfo(pendingWidget)

@@ -11,3 +11,6 @@ Approved FW neon icon, Falcon Blue drawer and controls, swipe-only page navigati
 
 ## 0.4.0-alpha
 Transparent workspace and dock, fixed slot measurements, no persistent home buttons, long-press FW home menu, wallpaper picker, selectable default home, widget management menu, validated layout migration and independent recovery copy. Device upgrade verification pending.
+
+## 0.5.0-alpha
+FW-branded personalisation bottom sheet with quick action tiles and labelled home controls, searchable app and widget pickers, cleaner drawer and tab styling, drag cancellation cleanup. No layout schema or signer changes.
