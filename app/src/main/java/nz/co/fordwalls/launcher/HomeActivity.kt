@@ -108,7 +108,7 @@ class HomeActivity : ComponentActivity() {
  private val mainHandler=Handler(Looper.getMainLooper())
  private val appWorker=Executors.newSingleThreadExecutor()
  private val iconWorker=Executors.newFixedThreadPool(2)
- private val iconCache=object:LruCache<String,Bitmap>(8*1024*1024){override fun sizeOf(key:String,value:Bitmap)=value.byteCount}
+ private val iconCache=object:LruCache<String,Bitmap>(minOf(24*1024*1024,(Runtime.getRuntime().maxMemory()/12).toInt())){override fun sizeOf(key:String,value:Bitmap)=value.byteCount}
  private val iconWaiters=mutableMapOf<String,MutableList<WeakReference<ImageView>>>()
  private var iconGeneration=0
  private var scanRunning=false
@@ -156,7 +156,7 @@ class HomeActivity : ComponentActivity() {
  }
  override fun onResume() {
   super.onResume();if(!registered||appListDirty)refreshApps()
-  if(drawer)drawerRefresh?.invoke()
+  if(drawer&&drawerTab==1)drawerRefresh?.invoke()
   if(prefs.getBoolean("autoCheck",true) && System.currentTimeMillis()-prefs.getLong("lastCheck",0)>86400000L) checkUpdates(false)
  }
  override fun onNewIntent(intent:Intent) { super.onNewIntent(intent);if(dragging)finishDrag(false);val changed=drawer||state.page!=state.homePage;drawer=false;state.goHome();if(changed)render() }
@@ -293,7 +293,7 @@ class HomeActivity : ComponentActivity() {
     if(isDestroyed)return@runOnUiThread
     scanRunning=false
     if(result!=null){
-     val changed=apps!=result.first||packageDates!=result.second
+     val changed=apps!=result.first||packageDates!=result.second||iconCache.size()==0
      apps=result.first;appsByKey=apps.associateBy{it.key};packageDates=result.second
      if(changed){
       if(dragging)refreshAfterDrag=true
@@ -306,15 +306,22 @@ class HomeActivity : ComponentActivity() {
   }
  }
  private fun bindIcon(view:ImageView,key:String){
-  view.tag=key;view.setImageDrawable(null)
-  val app=appsByKey[key] ?: return
+  val previous=view.tag
+  view.tag=key
+  val app=appsByKey[key]
+  if(app==null){view.setImageDrawable(null);return}
   val cached=iconCache.get(key)
-  if(cached!=null){view.setImageBitmap(cached);return}
+  if(cached!=null){
+   val current=view.drawable as? android.graphics.drawable.BitmapDrawable
+   if(previous!=key||current?.bitmap!==cached)view.setImageBitmap(cached)
+   return
+  }
+  if(previous!=key)view.setImageDrawable(null)
   val existing=iconWaiters[key]
   if(existing!=null){existing.removeAll{it.get()==null||it.get()===view};existing.add(WeakReference(view));return}
   iconWaiters[key]=mutableListOf(WeakReference(view))
   val generation=iconGeneration
-  val pixels=dp(72).coerceIn(72,216)
+  val pixels=dp(56).coerceIn(72,168)
   if(iconWorker.isShutdown)return
   iconWorker.execute{
    val bitmap=runCatching{
@@ -401,13 +408,15 @@ class HomeActivity : ComponentActivity() {
    addView(icon);addView(placeholder);addView(name)
   }
   fun bind(key:String,fromDrawer:Boolean,dock:Boolean){
-   val size=dp(prefs.getInt("iconSize",45));icon.layoutParams=LinearLayout.LayoutParams(size,size);placeholder.layoutParams=LinearLayout.LayoutParams(size,size)
+   val size=dp(prefs.getInt("iconSize",45))
+   if(icon.layoutParams.width!=size||icon.layoutParams.height!=size){icon.layoutParams=LinearLayout.LayoutParams(size,size);placeholder.layoutParams=LinearLayout.LayoutParams(size,size)}
+   if(fromDrawer&&(layoutParams?.height!=slotHeight()))layoutParams=AbsListView.LayoutParams(-1,slotHeight())
    val known=appsByKey.containsKey(key)
    icon.visibility=if(known)View.VISIBLE else View.GONE
    placeholder.visibility=if(known)View.GONE else View.VISIBLE
    placeholder.text=if(key.startsWith("folder:"))"▦" else "?"
    bindIcon(icon,key)
-   name.text=label(key);if(fromDrawer)name.setShadowLayer(0f,0f,0f,Color.TRANSPARENT)else name.setShadowLayer(3f,0f,1f,Color.BLACK)
+   val title=label(key);if(name.text.toString()!=title)name.text=title;if(fromDrawer)name.setShadowLayer(0f,0f,0f,Color.TRANSPARENT)else name.setShadowLayer(3f,0f,1f,Color.BLACK)
    contentDescription=label(key)
    setOnClickListener{launch(key)}
    setOnLongClickListener{
@@ -499,7 +508,7 @@ class HomeActivity : ComponentActivity() {
    folders[name]=mutableListOf(target,item.key)
    dest[slot.index]="folder:"+name
   }else if(target.isNotEmpty() && source!=null){
-   if(source!==dest && target in source){toast("Already on this screen");return}
+   if(source!==dest && target in source){toast("Already on this screen");return false}
    source[sourceIndex]=target;dest[slot.index]=item.key
   }else if(target.isEmpty()){
    while(dest.size<=slot.index)dest.add("")
@@ -700,6 +709,7 @@ class HomeActivity : ComponentActivity() {
    val q=search.text.toString()
    val filtered=apps.filter{it.label.contains(q,true)}
    val now=System.currentTimeMillis()
+   val previous=visible
    visible=when(drawerTab){
     1->filtered.filter{usage.getLong(it.component.packageName,0L)>0}.sortedWith(compareByDescending<App>{usage.getLong(it.component.packageName,0L)}.thenBy{it.label.lowercase()})
     2->filtered.filter{DrawerRules.isRecent(packageDates[it.component.packageName] ?: 0L,now)}.sortedWith(compareByDescending<App>{packageDates[it.component.packageName] ?: 0L}.thenBy{it.label.lowercase()})
@@ -707,7 +717,7 @@ class HomeActivity : ComponentActivity() {
    }
    empty.text=when(drawerTab){1->"Apps you open from FW Launcher appear here.";2->"No matching apps installed or updated in the past two weeks.";else->"No matching apps."}
    empty.visibility=if(visible.isEmpty())View.VISIBLE else View.GONE
-   adapter.notifyDataSetChanged();grid.setSelection(0)
+   if(previous!=visible){adapter.notifyDataSetChanged();grid.setSelection(0)}
   }
   fun showTabs(){
    tabs.removeAllViews()
@@ -722,7 +732,7 @@ class HomeActivity : ComponentActivity() {
    override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){populate()}
    override fun afterTextChanged(s:android.text.Editable?){}
   })
-  showTabs();populate();drawerRefresh={populate()};root.isFocusableInTouchMode=true;root.requestFocus()
+  showTabs();populate();drawerRefresh={val savedPosition=grid.firstVisiblePosition;populate();adapter.notifyDataSetChanged();if(grid.count>0)grid.setSelection(savedPosition.coerceIn(0,grid.count-1))};root.isFocusableInTouchMode=true;root.requestFocus()
  }
  private fun settings() {
   val options=arrayOf("Set / change default home","Add home page","Grid columns: "+state.columns,"Layout lock: "+state.locked,"Add Android widget","Drawer tabs","Automatic update checks: "+prefs.getBoolean("autoCheck",true),"Check launcher releases"+(if(updateMessage.isNotEmpty()) " • last check available" else ""),"Android settings","Icon size","Clear frequent app history")
