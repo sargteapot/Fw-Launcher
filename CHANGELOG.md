@@ -40,3 +40,6 @@ Use measured home workspace for app rows, distribute spare height, preserve exis
 
 ## 0.13.0-alpha
 Free home-screen widget positioning, long-press direct movement and blue resize handles, optional persisted positions, existing widget ID/size retention, native interaction outside edit mode. Placement and migration tests.
+
+## 0.14.0-alpha
+Hold one app over another to create a folder, add to existing folders, quick swap preserved, styled folder menu and rename. Correct widget layout parameter compilation failure.
