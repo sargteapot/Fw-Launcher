@@ -3,6 +3,10 @@ package nz.co.fordwalls.launcher
 import kotlin.math.abs
 
 object SwipeNavigation {
+ /** Dismiss only on a deliberate downward pull which starts and ends at the list top. */
+ fun dismissDrawer(dx:Float,dy:Float,threshold:Float,startedAtTop:Boolean,stillAtTop:Boolean):Boolean =
+  startedAtTop && stillAtTop && dy>threshold && dy>abs(dx)*1.4f
+
  /** -1 previous, 1 next, 2 drawer, 0 no action. */
  fun direction(dx:Float,dy:Float,threshold:Float,allowed:Boolean,canScrollDown:Boolean):Int {
   if(!allowed)return 0

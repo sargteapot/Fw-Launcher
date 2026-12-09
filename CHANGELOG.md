@@ -28,3 +28,6 @@ Redesigned FW Launcher settings with grouped cards, switches and local icons. Mo
 
 ## 0.9.0-alpha
 Fix clipped multi-line app names, consistent icon alignment and font-scale-aware sizing across home, dock and drawer. Shared tile geometry tests.
+
+## 0.10.0-alpha
+Swipe down from the top of the app drawer to return home. Preserve ordinary app scrolling and drag gestures. Gesture regression tests.

@@ -81,6 +81,8 @@ class HomeActivity : ComponentActivity() {
  private var gestureY=0f
  private var gestureStarted=0L
  private var gestureAllowed=false
+ private var drawerDismissAllowed=false
+ private var drawerGrid:GridView?=null
  private var dragging=false
  private var fingerDown=false
  private var fingerX=0f
@@ -166,6 +168,13 @@ class HomeActivity : ComponentActivity() {
  }
  override fun onNewIntent(intent:Intent) { super.onNewIntent(intent);if(dragging)finishDrag(false);val changed=drawer||state.page!=state.homePage;drawer=false;state.goHome();if(changed)render() }
  private fun openDrawer(){drawer=true;drawerTab=0;randomOrder=apps.map{it.key}.shuffled();render()}
+ private fun drawerSwipeStartsAtTop(event:MotionEvent):Boolean{
+  val grid=drawerGrid ?: return false
+  if(!drawer||dragging||grid.canScrollVertically(-1))return false
+  val bounds=Rect();if(!grid.getLocalVisibleRect(bounds))return false
+  val origin=IntArray(2);grid.getLocationOnScreen(origin);bounds.offset(origin[0],origin[1])
+  return bounds.contains(event.rawX.toInt(),event.rawY.toInt())
+ }
  private fun closeDrawer(){
   (getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(root.windowToken,0)
   drawer=false;render()
@@ -186,12 +195,19 @@ class HomeActivity : ComponentActivity() {
   when(event.actionMasked){
    MotionEvent.ACTION_DOWN->{
     gestureX=event.x;gestureY=event.y;gestureStarted=SystemClock.uptimeMillis()
+    drawerDismissAllowed=drawerSwipeStartsAtTop(event)
     gestureAllowed=!drawer && !dragging && activeWidgets.none { w -> val rect=Rect();w.getGlobalVisibleRect(rect) && rect.contains(event.rawX.toInt(),event.rawY.toInt()) }
    }
-   MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL->gestureAllowed=false
+   MotionEvent.ACTION_POINTER_DOWN, MotionEvent.ACTION_CANCEL->{gestureAllowed=false;drawerDismissAllowed=false}
    MotionEvent.ACTION_UP->{
     val dx=event.x-gestureX;val dy=event.y-gestureY
     val threshold=maxOf(dp(55).toFloat(),ViewConfiguration.get(this).scaledTouchSlop*3f)
+    val dismiss=SwipeNavigation.dismissDrawer(dx,dy,threshold,drawer&&drawerDismissAllowed&&!dragging&&SystemClock.uptimeMillis()-gestureStarted<1200,drawerGrid?.canScrollVertically(-1)==false)
+    drawerDismissAllowed=false
+    if(dismiss){
+     val cancel=MotionEvent.obtain(event);cancel.action=MotionEvent.ACTION_CANCEL;super.dispatchTouchEvent(cancel);cancel.recycle()
+     gestureAllowed=false;closeDrawer();return true
+    }
     val direction=SwipeNavigation.direction(dx,dy,threshold,gestureAllowed && !dragging && !drawer && SystemClock.uptimeMillis()-gestureStarted<900,homeScroll?.canScrollVertically(1)==true)
     if(direction!=0){
      val cancel=MotionEvent.obtain(event);cancel.action=MotionEvent.ACTION_CANCEL;super.dispatchTouchEvent(cancel);cancel.recycle()
@@ -482,7 +498,7 @@ class HomeActivity : ComponentActivity() {
   val bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
   val canvas=Canvas(bitmap);canvas.scale(w.toFloat()/source.width.coerceAtLeast(1),h.toFloat()/source.height.coerceAtLeast(1));source.draw(canvas)
   val shadow=ImageView(this).apply{setImageBitmap(bitmap);alpha=.88f;scaleType=ImageView.ScaleType.FIT_CENTER;layout(0,0,w,h)}
-  dragItem=item;dragShadow=shadow;dragging=true;gestureAllowed=false;cancelChild=true
+  dragItem=item;dragShadow=shadow;dragging=true;gestureAllowed=false;drawerDismissAllowed=false;cancelChild=true
   dragStartX=fingerX;dragStartY=fingerY;dragMoved=false
   if(item.fromDrawer){
    (getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(root.windowToken,0)
@@ -613,7 +629,7 @@ class HomeActivity : ComponentActivity() {
  private fun render() {
   state.normalize()
   tileMetrics=null
-  activeWidgets.clear();homeScroll=null;dropSlots.clear();drawerRefresh=null
+  activeWidgets.clear();homeScroll=null;dropSlots.clear();drawerRefresh=null;drawerGrid=null;drawerDismissAllowed=false
   val first=!::root.isInitialized
   if(first){
    root=col()
@@ -861,6 +877,7 @@ class HomeActivity : ComponentActivity() {
   val empty=text("",14f).apply{visibility=View.GONE;setPadding(dp(8),dp(20),dp(8),dp(20))}
   root.addView(empty)
   val grid=GridView(this).apply{numColumns=state.columns;verticalSpacing=dp(4);horizontalSpacing=dp(4);stretchMode=GridView.STRETCH_COLUMN_WIDTH}
+  drawerGrid=grid
   root.addView(grid,LinearLayout.LayoutParams(-1,0,1f))
   var visible=listOf<App>()
   val adapter=object:BaseAdapter(){
