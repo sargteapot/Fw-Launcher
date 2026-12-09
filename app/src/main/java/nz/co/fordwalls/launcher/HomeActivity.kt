@@ -10,8 +10,14 @@ import android.view.ViewGroup
 import android.view.inputmethod.InputMethodManager
 import android.content.Context
 import android.content.pm.PackageManager
-import android.content.ClipData
-import android.view.DragEvent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.util.LruCache
+import android.os.Handler
+import android.os.Looper
+import android.os.UserHandle
+import java.lang.ref.WeakReference
+import java.util.concurrent.Executors
 import android.app.AlertDialog
 import android.app.Dialog
 import android.graphics.drawable.ColorDrawable
@@ -72,11 +78,23 @@ class HomeActivity : ComponentActivity() {
  private var gestureStarted=0L
  private var gestureAllowed=false
  private var dragging=false
+ private var fingerDown=false
+ private var fingerX=0f
+ private var fingerY=0f
+ private var dragItem:DragItem?=null
+ private var dragShadow:ImageView?=null
+ private var dragStartX=0f
+ private var dragStartY=0f
+ private var dragMoved=false
+ private var cancelChild=false
+ private var refreshAfterDrag=false
  private data class DropSlot(val view:View,val index:Int,val dock:Boolean)
  private val dropSlots=mutableListOf<DropSlot>()
  private var highlighted:View?=null
  private var homeScroll:ScrollView?=null
  private val activeWidgets=mutableListOf<AppWidgetHostView>()
+ private val widgetViews=mutableMapOf<Int,AppWidgetHostView>()
+ private val widgetSizes=mutableMapOf<Int,Pair<Int,Int>>()
  private val widgetHeights=mutableMapOf<Int,Int>()
  private val usage by lazy { getSharedPreferences("launch_counts",MODE_PRIVATE) }
  private var packageDates=mapOf<String,Long>()
@@ -86,6 +104,29 @@ class HomeActivity : ComponentActivity() {
  private lateinit var root: LinearLayout
  private data class App(val key:String,val label:String,val component:ComponentName)
  private var apps = listOf<App>()
+ private var appsByKey=mapOf<String,App>()
+ private val mainHandler=Handler(Looper.getMainLooper())
+ private val appWorker=Executors.newSingleThreadExecutor()
+ private val iconWorker=Executors.newFixedThreadPool(2)
+ private val iconCache=object:LruCache<String,Bitmap>(8*1024*1024){override fun sizeOf(key:String,value:Bitmap)=value.byteCount}
+ private val iconWaiters=mutableMapOf<String,MutableList<WeakReference<ImageView>>>()
+ private var iconGeneration=0
+ private var scanRunning=false
+ private var scanAgain=false
+ private var appListDirty=true
+ private var registered=false
+ private var drawerRefresh:(()->Unit)?=null
+ private val appCallback=object:LauncherApps.Callback(){
+  override fun onPackageAdded(packageName:String,user:UserHandle){invalidateApps(user)}
+  override fun onPackageRemoved(packageName:String,user:UserHandle){invalidateApps(user)}
+  override fun onPackageChanged(packageName:String,user:UserHandle){invalidateApps(user)}
+  override fun onPackagesAvailable(packageNames:Array<out String>,user:UserHandle,replacing:Boolean){invalidateApps(user)}
+  override fun onPackagesUnavailable(packageNames:Array<out String>,user:UserHandle,replacing:Boolean){invalidateApps(user)}
+ }
+ private fun invalidateApps(user:UserHandle){
+  if(user!=Process.myUserHandle())return
+  appListDirty=true;iconGeneration++;iconCache.evictAll();iconWaiters.clear();refreshApps()
+ }
 
  override fun onCreate(savedInstanceState:Bundle?) {
   super.onCreate(savedInstanceState)
@@ -96,25 +137,47 @@ class HomeActivity : ComponentActivity() {
   state.goHome()
   pendingWidget=savedInstanceState?.getInt("pending",-1) ?: -1
   pendingPage=savedInstanceState?.getInt("pendingPage",0) ?: 0
-  refreshApps(); render()
+  render();refreshApps()
  }
  override fun onSaveInstanceState(outState:Bundle) {
   outState.putInt("pending",pendingWidget); outState.putInt("pendingPage",pendingPage)
   super.onSaveInstanceState(outState)
  }
- override fun onStart() { super.onStart(); runCatching { host.startListening() } }
- override fun onStop() { runCatching { host.stopListening() }; super.onStop() }
+ override fun onStart() {
+  super.onStart();runCatching{host.startListening()}
+  if(!registered)registered=runCatching{launcher.registerCallback(appCallback,mainHandler);true}.getOrDefault(false)
+  if(appListDirty)refreshApps()
+ }
+ override fun onStop() {runCatching{host.stopListening()};super.onStop()}
+ override fun onPause(){fingerDown=false;if(dragging)finishDrag(false);super.onPause()}
+ override fun onDestroy(){
+  if(registered)runCatching{launcher.unregisterCallback(appCallback)}
+  appWorker.shutdownNow();iconWorker.shutdownNow();iconWaiters.clear();iconCache.evictAll();super.onDestroy()
+ }
  override fun onResume() {
-  super.onResume(); refreshApps(); if(!dragging) render()
+  super.onResume();if(!registered||appListDirty)refreshApps()
+  if(drawer)drawerRefresh?.invoke()
   if(prefs.getBoolean("autoCheck",true) && System.currentTimeMillis()-prefs.getLong("lastCheck",0)>86400000L) checkUpdates(false)
  }
- override fun onNewIntent(intent:Intent) { super.onNewIntent(intent); drawer=false;state.goHome();render() }
+ override fun onNewIntent(intent:Intent) { super.onNewIntent(intent);if(dragging)finishDrag(false);val changed=drawer||state.page!=state.homePage;drawer=false;state.goHome();if(changed)render() }
  private fun openDrawer(){drawer=true;drawerTab=0;render()}
  private fun closeDrawer(){
   (getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(root.windowToken,0)
   drawer=false;render()
  }
  override fun dispatchTouchEvent(event:MotionEvent):Boolean {
+  fingerX=event.rawX;fingerY=event.rawY
+  if(event.actionMasked==MotionEvent.ACTION_DOWN)fingerDown=true
+  if(dragging){
+   if(cancelChild){cancelChild=false;val cancel=MotionEvent.obtain(event);cancel.action=MotionEvent.ACTION_CANCEL;super.dispatchTouchEvent(cancel);cancel.recycle()}
+   when(event.actionMasked){
+    MotionEvent.ACTION_MOVE->{moveDrag(fingerX,fingerY);return true}
+    MotionEvent.ACTION_UP->{fingerDown=false;moveDrag(fingerX,fingerY);finishDrag(true);return true}
+    MotionEvent.ACTION_CANCEL,MotionEvent.ACTION_POINTER_DOWN->{fingerDown=false;finishDrag(false);return true}
+   }
+   return true
+  }
+  if(event.actionMasked==MotionEvent.ACTION_UP||event.actionMasked==MotionEvent.ACTION_CANCEL||event.actionMasked==MotionEvent.ACTION_POINTER_DOWN)fingerDown=false
   when(event.actionMasked){
    MotionEvent.ACTION_DOWN->{
     gestureX=event.x;gestureY=event.y;gestureStarted=SystemClock.uptimeMillis()
@@ -208,16 +271,64 @@ class HomeActivity : ComponentActivity() {
  private fun addSlot(parent:LinearLayout,v:View){
   parent.addView(v,LinearLayout.LayoutParams(0,slotHeight(),1f).apply{setMargins(dp(3),dp(2),dp(3),dp(2))})
  }
- private fun refreshApps() {
-  apps=runCatching { launcher.getActivityList(null,Process.myUserHandle()).map {
-   App(it.componentName.flattenToString(),it.label.toString(),it.componentName)
-  }.distinctBy { it.key }.sortedBy { it.label.lowercase() } }.getOrDefault(apps)
-  packageDates=apps.map{it.component.packageName}.distinct().associateWith{pkg->
-   runCatching {
-    @Suppress("DEPRECATION")
-    val info=packageManager.getPackageInfo(pkg,0)
-    maxOf(info.firstInstallTime,info.lastUpdateTime)
-   }.getOrDefault(0L)
+ private fun refreshApps(){
+  if(isDestroyed||appWorker.isShutdown)return
+  if(scanRunning){if(appListDirty)scanAgain=true;return}
+  scanRunning=true;appListDirty=false
+  appWorker.execute{
+   val result=runCatching{
+    val list=launcher.getActivityList(null,Process.myUserHandle()).map{
+     App(it.componentName.flattenToString(),it.label.toString(),it.componentName)
+    }.distinctBy{it.key}.sortedBy{it.label.lowercase()}
+    val dates=list.map{it.component.packageName}.distinct().associateWith{pkg->
+     runCatching{
+      @Suppress("DEPRECATION")
+      val info=packageManager.getPackageInfo(pkg,0)
+      maxOf(info.firstInstallTime,info.lastUpdateTime)
+     }.getOrDefault(0L)
+    }
+    list to dates
+   }.getOrNull()
+   runOnUiThread{
+    if(isDestroyed)return@runOnUiThread
+    scanRunning=false
+    if(result!=null){
+     val changed=apps!=result.first||packageDates!=result.second
+     apps=result.first;appsByKey=apps.associateBy{it.key};packageDates=result.second
+     if(changed){
+      if(dragging)refreshAfterDrag=true
+      else if(drawer)drawerRefresh?.invoke()
+      else render()
+     }
+    }else appListDirty=true
+    if(scanAgain){scanAgain=false;refreshApps()}
+   }
+  }
+ }
+ private fun bindIcon(view:ImageView,key:String){
+  view.tag=key;view.setImageDrawable(null)
+  val app=appsByKey[key] ?: return
+  val cached=iconCache.get(key)
+  if(cached!=null){view.setImageBitmap(cached);return}
+  val existing=iconWaiters[key]
+  if(existing!=null){existing.removeAll{it.get()==null||it.get()===view};existing.add(WeakReference(view));return}
+  iconWaiters[key]=mutableListOf(WeakReference(view))
+  val generation=iconGeneration
+  val pixels=dp(72).coerceIn(72,216)
+  if(iconWorker.isShutdown)return
+  iconWorker.execute{
+   val bitmap=runCatching{
+    val drawable=packageManager.getActivityIcon(app.component)
+    Bitmap.createBitmap(pixels,pixels,Bitmap.Config.ARGB_8888).also{bmp->drawable.setBounds(0,0,pixels,pixels);drawable.draw(Canvas(bmp))}
+   }.getOrNull()
+   runOnUiThread{
+    if(isDestroyed||generation!=iconGeneration)return@runOnUiThread
+    val waiting=iconWaiters.remove(key).orEmpty()
+    if(bitmap!=null){
+     iconCache.put(key,bitmap)
+     waiting.forEach{ref->ref.get()?.let{target->if(target.tag==key)target.setImageBitmap(bitmap)}}
+    }
+   }
   }
  }
  private fun snapshot()=LayoutSnapshot(state,folders,widgets,widgetHeights)
@@ -280,38 +391,66 @@ class HomeActivity : ComponentActivity() {
   val c=ComponentName.unflattenFromString(key) ?: return
   runCatching { launcher.startMainActivity(c,Process.myUserHandle(),null,null) }.onSuccess{val p=c.packageName;usage.edit().putLong(p,(usage.getLong(p,0L)+1).coerceAtMost(1000000000L)).apply()}.onFailure{toast("Application unavailable")}
  }
- private fun label(key:String)=if(key.startsWith("folder:")) key.removePrefix("folder:") else apps.firstOrNull{it.key==key}?.label ?: "Unavailable"
- private fun tile(key:String, fromDrawer:Boolean=false, dock:Boolean=false):View {
-  val cell=col().apply { gravity=Gravity.CENTER; setPadding(dp(2),dp(7),dp(2),dp(7)); isClickable=true; isFocusable=true }
-  val icon=ImageView(this).apply { scaleType=ImageView.ScaleType.FIT_CENTER }
-  val app=apps.firstOrNull{it.key==key}
-  val drawable=app?.let { runCatching { packageManager.getActivityIcon(it.component) }.getOrNull() }
-  if(drawable!=null) {icon.setImageDrawable(drawable);cell.addView(icon,LinearLayout.LayoutParams(dp(prefs.getInt("iconSize",45)),dp(prefs.getInt("iconSize",45))))}
-  else cell.addView(text(if(key.startsWith("folder:")) "▦" else "?",32f),LinearLayout.LayoutParams(dp(prefs.getInt("iconSize",45)),dp(prefs.getInt("iconSize",45))))
-  cell.addView(text(label(key),12f).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END;setPadding(0,dp(3),0,0);if(!fromDrawer)setShadowLayer(3f,0f,1f,Color.BLACK)})
-  cell.contentDescription=label(key)
-  cell.setOnClickListener{launch(key)}
-  cell.setOnLongClickListener{
-   if(state.locked){appInfo(key);true}
-   else {
-    val item=DragItem(key,fromDrawer,dock,state.page)
-    gestureAllowed=false
-    val started=cell.startDragAndDrop(ClipData.newPlainText("FW Launcher icon",""),View.DragShadowBuilder(cell),item,0)
-    if(started){
-     dragging=true
-     if(fromDrawer){
-      root.post{
-       if(dragging){
-        (getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(root.windowToken,0)
-        drawer=false;render()
-       }
-      }
-     }
-    }else if(fromDrawer)appMenu(key) else homeMenu(key,dock)
-    true
+ private fun label(key:String)=if(key.startsWith("folder:")) key.removePrefix("folder:") else appsByKey[key]?.label ?: "Unavailable"
+ private inner class IconTile:LinearLayout(this@HomeActivity){
+  private val icon=ImageView(this@HomeActivity).apply{scaleType=ImageView.ScaleType.FIT_CENTER}
+  private val placeholder=text("?",32f)
+  private val name=text("",12f).apply{maxLines=2;ellipsize=TextUtils.TruncateAt.END;setPadding(0,dp(3),0,0)}
+  init{
+   orientation=VERTICAL;gravity=Gravity.CENTER;setPadding(dp(2),dp(7),dp(2),dp(7));isClickable=true;isFocusable=true
+   addView(icon);addView(placeholder);addView(name)
+  }
+  fun bind(key:String,fromDrawer:Boolean,dock:Boolean){
+   val size=dp(prefs.getInt("iconSize",45));icon.layoutParams=LinearLayout.LayoutParams(size,size);placeholder.layoutParams=LinearLayout.LayoutParams(size,size)
+   val known=appsByKey.containsKey(key)
+   icon.visibility=if(known)View.VISIBLE else View.GONE
+   placeholder.visibility=if(known)View.GONE else View.VISIBLE
+   placeholder.text=if(key.startsWith("folder:"))"▦" else "?"
+   bindIcon(icon,key)
+   name.text=label(key);if(fromDrawer)name.setShadowLayer(0f,0f,0f,Color.TRANSPARENT)else name.setShadowLayer(3f,0f,1f,Color.BLACK)
+   contentDescription=label(key)
+   setOnClickListener{launch(key)}
+   setOnLongClickListener{
+    if(state.locked){appInfo(key);true}
+    else if(!fingerDown){if(fromDrawer)appMenu(key)else homeMenu(key,dock);true}
+    else{startIconDrag(this,DragItem(key,fromDrawer,dock,state.page));true}
    }
   }
-  return cell
+ }
+ private fun tile(key:String,fromDrawer:Boolean=false,dock:Boolean=false,recycled:View?=null):View=
+  ((recycled as? IconTile) ?: IconTile()).apply{bind(key,fromDrawer,dock)}
+ private fun startIconDrag(source:View,item:DragItem){
+  if(dragging||state.locked)return
+  val w=source.width.coerceIn(1,dp(144));val h=source.height.coerceIn(1,dp(144))
+  val bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+  val canvas=Canvas(bitmap);canvas.scale(w.toFloat()/source.width.coerceAtLeast(1),h.toFloat()/source.height.coerceAtLeast(1));source.draw(canvas)
+  val shadow=ImageView(this).apply{setImageBitmap(bitmap);alpha=.88f;scaleType=ImageView.ScaleType.FIT_CENTER;layout(0,0,w,h)}
+  dragItem=item;dragShadow=shadow;dragging=true;gestureAllowed=false;cancelChild=true
+  dragStartX=fingerX;dragStartY=fingerY;dragMoved=false
+  if(item.fromDrawer){
+   (getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(root.windowToken,0)
+   drawer=false;render()
+  }
+  root.overlay.add(shadow);moveDrag(fingerX,fingerY)
+ }
+ private fun moveDrag(x:Float,y:Float){
+  val origin=IntArray(2);root.getLocationOnScreen(origin)
+  dragShadow?.let{v->v.translationX=x-origin[0]-v.width/2f;v.translationY=y-origin[1]-v.height/2f}
+  if(abs(x-dragStartX)>dp(8)||abs(y-dragStartY)>dp(8))dragMoved=true
+  highlight(hitSlot(x,y))
+ }
+ private fun finishDrag(commit:Boolean){
+  val item=dragItem ?: return
+  val slot=if(commit&&dragMoved&&!state.locked)hitSlot(fingerX,fingerY)else null
+  dragShadow?.let{root.overlay.remove(it)};dragShadow=null;dragItem=null
+  highlight(null);dragging=false;cancelChild=false
+  val same=slot!=null&&!item.fromDrawer&&item.page==state.page&&item.dock==slot.dock&&(if(slot.dock)state.dock else state.pages[state.page]).getOrNull(slot.index)==item.key
+  val saved=if(slot!=null&&!same)dropAt(item,slot)else false
+  if(item.fromDrawer&&commit&&dragMoved&&!saved&&slot==null)toast("Drop on a home or dock position")
+  refreshAfterDrag=false;render()
+  if(commit&&(!dragMoved||same)){
+   if(item.fromDrawer)appMenu(item.key)else homeMenu(item.key,item.dock)
+  }
  }
  private data class DragItem(val key:String,val fromDrawer:Boolean,val dock:Boolean,val page:Int)
  private fun homeMenu(key:String,dock:Boolean){
@@ -327,48 +466,31 @@ class HomeActivity : ComponentActivity() {
   }.show()
  }
  private fun hitSlot(x:Float,y:Float):DropSlot?{
-  val origin=IntArray(2);root.getLocationOnScreen(origin)
-  return dropSlots.firstOrNull{slot->val rect=Rect();slot.view.getGlobalVisibleRect(rect)&&rect.contains((x+origin[0]).toInt(),(y+origin[1]).toInt())}
- }
- private fun highlight(slot:DropSlot?){
-  highlighted?.alpha=1f;highlighted=slot?.view;highlighted?.alpha=.55f
- }
- private fun handleDrag(event:DragEvent):Boolean {
-  val item=event.localState as? DragItem ?: return false
-  when(event.action){
-   DragEvent.ACTION_DRAG_STARTED->return !state.locked
-   DragEvent.ACTION_DRAG_LOCATION->{highlight(hitSlot(event.x,event.y));return true}
-   DragEvent.ACTION_DRAG_EXITED->{highlight(null);return true}
-   DragEvent.ACTION_DROP->{
-    highlight(null)
-    val slot=hitSlot(event.x,event.y)
-    if(slot!=null && !state.locked){
-     dragging=false
-     val same=!item.fromDrawer&&item.page==state.page&&item.dock==slot.dock&&(if(slot.dock)state.dock else state.pages[state.page]).getOrNull(slot.index)==item.key
-     if(same){root.post{homeMenu(item.key,item.dock)}}
-     else {dropAt(item,slot);root.post{render()}}
-     return true
-    }
-    return false
-   }
-   DragEvent.ACTION_DRAG_ENDED->{
-    highlight(null);dragging=false
-    if(!event.result && !drawer) root.post{render();if(!item.fromDrawer)homeMenu(item.key,item.dock)}
-    return true
+  val candidates=dropSlots.mapNotNull{slot->
+   val rect=Rect()
+   if(!slot.view.getLocalVisibleRect(rect))null else{
+    val location=IntArray(2);slot.view.getLocationOnScreen(location);rect.offset(location[0],location[1])
+    if(rect.width()<=0||rect.height()<=0)null else slot to SlotBounds(rect.left,rect.top,rect.right,rect.bottom)
    }
   }
-  return true
+  val index=DropGeometry.target(candidates.map{it.second},x.toInt(),y.toInt(),dp(10))
+  return candidates.getOrNull(index)?.first
  }
- private fun dropAt(item:DragItem,slot:DropSlot){
+ private fun highlight(slot:DropSlot?){
+  val next=slot?.view;if(highlighted===next)return
+  highlighted?.foreground=null;highlighted=next
+  next?.foreground=shape(Color.argb(65,128,186,255),12,blue)
+ }
+ private fun dropAt(item:DragItem,slot:DropSlot):Boolean{
   val dest=if(slot.dock)state.dock else state.pages[state.page]
   val source=if(item.fromDrawer)null else if(item.dock)state.dock else state.pages.getOrNull(item.page)
   val sourceIndex=source?.indexOf(item.key) ?: -1
-  if(!item.fromDrawer && sourceIndex<0)return
+  if(!item.fromDrawer && sourceIndex<0)return false
   val target=dest.getOrNull(slot.index).orEmpty()
   if(target==item.key)return
-  if(item.key in dest && source!==dest){toast("Already on this screen");return}
+  if(item.key in dest && source!==dest){toast("Already on this screen");return false}
   if(target.startsWith("folder:") && !item.key.startsWith("folder:")){
-   val list=folders[target.removePrefix("folder:")] ?: return
+   val list=folders[target.removePrefix("folder:")] ?: return false
    if(item.key !in list)list.add(item.key)
    if(source!=null)source[sourceIndex]=""
   }else if(target.isNotEmpty() && item.fromDrawer && !target.startsWith("folder:")){
@@ -384,7 +506,7 @@ class HomeActivity : ComponentActivity() {
    dest[slot.index]=item.key
    if(source!=null)source[sourceIndex]=""
   }else return
-  save()
+  return save()
  }
  private fun appInfo(key:String) {
   ComponentName.unflattenFromString(key)?.let { c -> runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+c.packageName))) } }
@@ -433,11 +555,10 @@ class HomeActivity : ComponentActivity() {
  }
  private fun render() {
   state.normalize()
-  activeWidgets.clear();homeScroll=null;dropSlots.clear()
+  activeWidgets.clear();homeScroll=null;dropSlots.clear();drawerRefresh=null
   val first=!::root.isInitialized
   if(first){
    root=col()
-   root.setOnDragListener{_,event->handleDrag(event)}
    root.setOnLongClickListener{if(!drawer)homeOptions();true}
    setContentView(root)
   }
@@ -458,19 +579,20 @@ class HomeActivity : ComponentActivity() {
   widgets.filter{it.first==state.page}.forEach{(_,id)->
    val info=manager.getAppWidgetInfo(id)
    if(info!=null) runCatching {
-    val widget=host.createView(this,id,info)
+    val widget=widgetViews.getOrPut(id){host.createView(this,id,info)}
+    (widget.parent as? ViewGroup)?.removeView(widget)
     activeWidgets.add(widget)
     val initial=maxOf(48,(info.minHeight/resources.displayMetrics.density).toInt())
     val height=widgetHeights[id] ?: initial
     content.addView(widget,LinearLayout.LayoutParams(-1,dp(height)))
-    widget.addOnLayoutChangeListener{_,l,t,r,b,ol,ot,or,ob->
+    if(widget.getTag(android.R.id.custom)==null){widget.setTag(android.R.id.custom,true);widget.addOnLayoutChangeListener{_,l,t,r,b,ol,ot,or,ob->
      if(r-l!=or-ol || b-t!=ob-ot){
       val width=(widget.width/resources.displayMetrics.density).toInt().coerceAtLeast(1)
       val h=(widget.height/resources.displayMetrics.density).toInt().coerceAtLeast(1)
       @Suppress("DEPRECATION")
-      widget.updateAppWidgetSize(null,width,h,width,h)
+      if(widgetSizes[id]!=(width to h)){runCatching{widget.updateAppWidgetSize(null,width,h,width,h)}.onSuccess{widgetSizes[id]=width to h}}
      }
-    }
+    }}
    }
   }
   val d=row().apply{background=null;setOnLongClickListener{homeOptions();true}}
@@ -547,7 +669,7 @@ class HomeActivity : ComponentActivity() {
      AlertDialog.Builder(this).setTitle("Widget height").setItems(sizes.map{it.toString()+" dp"}.toTypedArray()){_,p->widgetHeights[id]=sizes[p];save();render()}.show()
     }else{
      widgets.removeAll{it.second==id};widgetHeights.remove(id)
-     if(save())runCatching{host.deleteAppWidgetId(id)}
+     if(save()){widgetViews.remove(id);widgetSizes.remove(id);runCatching{host.deleteAppWidgetId(id)}}
      render()
     }
    }.setNegativeButton("Cancel",null).show()
@@ -571,7 +693,7 @@ class HomeActivity : ComponentActivity() {
    override fun getCount()=visible.size
    override fun getItem(position:Int)=visible[position]
    override fun getItemId(position:Int)=position.toLong()
-   override fun getView(position:Int,convertView:View?,parent:ViewGroup):View=tile(getItem(position).key,true)
+   override fun getView(position:Int,convertView:View?,parent:ViewGroup):View=tile(getItem(position).key,true,recycled=convertView)
   }
   grid.adapter=adapter
   fun populate(){
@@ -600,7 +722,7 @@ class HomeActivity : ComponentActivity() {
    override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){populate()}
    override fun afterTextChanged(s:android.text.Editable?){}
   })
-  showTabs();populate();root.isFocusableInTouchMode=true;root.requestFocus()
+  showTabs();populate();drawerRefresh={populate()};root.isFocusableInTouchMode=true;root.requestFocus()
  }
  private fun settings() {
   val options=arrayOf("Set / change default home","Add home page","Grid columns: "+state.columns,"Layout lock: "+state.locked,"Add Android widget","Drawer tabs","Automatic update checks: "+prefs.getBoolean("autoCheck",true),"Check launcher releases"+(if(updateMessage.isNotEmpty()) " • last check available" else ""),"Android settings","Icon size","Clear frequent app history")

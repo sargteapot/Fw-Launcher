@@ -14,3 +14,6 @@ Transparent workspace and dock, fixed slot measurements, no persistent home butt
 
 ## 0.5.0-alpha
 FW-branded personalisation bottom sheet with quick action tiles and labelled home controls, searchable app and widget pickers, cleaner drawer and tab styling, drag cancellation cleanup. No layout schema or signer changes.
+
+## 0.6.0-alpha
+Performance pass: asynchronous app discovery and icon decoding, recycled drawer tiles, bounded icon cache, widget host reuse, pointer-owned drag and tolerant slot targeting. Existing layout and signer retained. Device testing pending.
