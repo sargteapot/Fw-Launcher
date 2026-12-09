@@ -1,10 +1,15 @@
 # FW Launcher live handover
 
-## CURRENT DEVELOPMENT — twentieth alpha, 10 December 2026
+## CURRENT HANDOVER — verified twentieth alpha, 10 December 2026
+
+- v0.20.0-alpha (versionCode 20), source commit 1e851ae5ecee119fd9c96cc9d76a87427e31ffe5. Android CI 48425455302 and signed publication 48425455300 completed successfully, including release tests, lint, package/version and pinned permanent signer verification. Published prerelease APK (5,082,629 bytes) and checksum at https://github.com/sargteapot/Fw-Launcher/releases/tag/v0.20.0-alpha. Device QA remains pending.
+- Owner scope decision: prioritize broad native third-party Android AppWidgetHost/RemoteViews compatibility over creating FW widgets. Defer native FW clock and other bundled widgets until explicitly requested. No provider-specific hacks, forced text scaling, redundant widget substitutes, extra dependencies or permissions for this purpose. Keep the launcher lightweight. Test provider binding/configuration, native resize option delivery and responsive layouts, live updates, reattachment, restart/rotation, multiple widget instances, and preservation across signed updates. Compare the same clock in Nova where possible; fixed typography may be provider-defined. Do not claim universal compatibility without device evidence.
+
+### Twentieth alpha changes
 
 - Candidate 0.20.0-alpha (code 20): private bounded previous-layout history (eight revisions; no historical restore yet), empty-only page deletion with confirmation, page reordering preserving default/current and widget page indices, move individual folder members to current page with duplicate/full-page/lock safety. Existing schema, preferences and widget bindings unchanged. Added housekeeping JVM regression tests. Existing atomic primary/recovery still authoritative; history is not a portable backup and old widget IDs may be invalid.
-- Owner screenshot: clock text is tiny despite larger background. Size notifications retry when listening restarts and send exact measured dp on modern Android. Provider controls RemoteViews text size; actual clock scaling is NOT verified/fixed. Compare same clock in Nova and identify provider; consider native FW clock with adjustable typography if needed. No provider modification or forced view scaling.
-- Portable export/import including prefs and widget rebinding, historical restore UI, cross-page widget moves, deeper performance and styling work remain outstanding. Device QA and CI/signing verification pending. Keep Nova as fallback. Existing stable-only update policy, signing and Hub untouched.
+- Owner screenshot: clock text is tiny despite larger background. Size notifications retry when listening restarts and send exact measured dp on modern Android. Provider controls RemoteViews text size; actual clock scaling is NOT verified/fixed. Compare same clock in Nova and identify provider; native FW clock deferred by owner; investigate native provider compatibility first. No provider modification or forced view scaling.
+- Portable export/import including prefs and widget rebinding, historical restore UI, cross-page widget moves, deeper performance and styling work remain outstanding. Device QA pending; CI and signing passed. Keep Nova as fallback. Existing stable-only update policy, signing and Hub untouched.
 
 ## CURRENT HANDOVER — 10 December 2026 (verified nineteenth-alpha baseline)
 
@@ -16,7 +21,7 @@
 ### Current functionality
 Transparent wallpaper/dock; wraparound horizontal home swipe; swipe up opens drawer, downward pull at list top closes. Long-press empty area opens FW Falcon Blue personalisation sheet (widgets, wallpaper, set default page, add page/apps, lock/settings). Adaptive grid, icon sizing, two-line labels. Icon drag and tolerant slot detection, edge hold to navigate/create provisional page, folder hover/rename, trash hold-release removes shortcuts without uninstalling. Widgets native AppWidgetHost, free placement on current page, long-press edit, move/resize handles and provider bounds, refresh/status and search picker, drag-to-trash deletion. Some provider compatibility unverified. Drawer alphabetical/custom groups/most-used/random, optional Frequent and New & updated tabs; sorting/edit groups in Settings, random shuffle once per open. Local usage counts, background package/icon work, bounded cache, recycled rows. Home layout schema 2 with old schema migration, AtomicFile primary and current recovery copy; separate preferences. No ads/accessibility/root/overlay/install permission; explicit internet only; native lockscreen/AOD untouched. Keep Nova installed as rollback.
 
-### Next work: twentieth alpha housekeeping (not yet implemented)
+### Earlier planned twentieth-alpha work (see current status above)
 1. Versioned last-known-good backups and manual export/import via Android document picker. Preserve existing data; validate and preview imports, no silent replacement. Widget IDs are device/host-specific: portable restore must rebind with user permission, not assume old IDs valid. Include preferences/groups; consider privacy of usage history. Recovery copy alone is not historical backup.
 2. Home page delete/reorder with explicit confirmation or empty-only delete; maintain widget page/default page indices, never drop data silently.
 3. Folder member remove/move out, handle full pages and duplicate shortcuts safely, clean up orphaned folder metadata without losing accessible members.
