@@ -43,3 +43,6 @@ Free home-screen widget positioning, long-press direct movement and blue resize 
 
 ## 0.14.0-alpha
 Hold one app over another to create a folder, add to existing folders, quick swap preserved, styled folder menu and rename. Correct widget layout parameter compilation failure.
+
+## 0.15.0-alpha
+Improve native widget binding, Android 12+ size reporting and listening lifecycle; widget status and non-destructive refresh. Blank clock widget root cause unconfirmed until device test.
