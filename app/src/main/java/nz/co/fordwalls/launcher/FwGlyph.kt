@@ -33,6 +33,8 @@ class FwGlyph(context:Context,private val kind:String,private val tint:Int):View
    "resize"->{rect(5f,5f,19f,19f);path(8f,16f,16f,8f);path(12f,8f,16f,8f,16f,12f);path(8f,12f,8f,16f,12f,16f)}
    "clock","history"->{c.drawCircle(12f,12f,9f,p);path(12f,6f,12f,12f,16f,14f)}
    "refresh"->{c.drawArc(4f,4f,20f,20f,40f,270f,false,p);path(15f,4f,20f,4f,20f,9f)}
+   "remove"->{c.drawCircle(12f,12f,9f,p);line(7f,12f,17f,12f)}
+   "info"->{c.drawCircle(12f,12f,9f,p);line(12f,10f,12f,17f);c.drawCircle(12f,7f,.7f,p)}
    else->path(9f,6f,15f,12f,9f,18f)
   }
   c.restore()

@@ -31,3 +31,6 @@ Fix clipped multi-line app names, consistent icon alignment and font-scale-aware
 
 ## 0.10.0-alpha
 Swipe down from the top of the app drawer to return home. Preserve ordinary app scrolling and drag gestures. Gesture regression tests.
+
+## 0.11.0-alpha
+FW-styled app shortcut menus, edge-hold page navigation and provisional new pages saved only on successful drop, bounded drag overlay. Edge navigation tests.

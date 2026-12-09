@@ -92,6 +92,11 @@ class HomeActivity : ComponentActivity() {
  private var dragStartX=0f
  private var dragStartY=0f
  private var dragMoved=false
+ private var dragOriginPage=0
+ private var previewSide=0
+ private var edgeDirection=0
+ private var edgeLatched=false
+ private val edgeHold=Runnable{switchDragPage()}
  private var cancelChild=false
  private var refreshAfterDrag=false
  private data class DropSlot(val view:View,val index:Int,val dock:Boolean)
@@ -158,6 +163,7 @@ class HomeActivity : ComponentActivity() {
  override fun onStop() {runCatching{host.stopListening()};super.onStop()}
  override fun onPause(){fingerDown=false;if(dragging)finishDrag(false);super.onPause()}
  override fun onDestroy(){
+  mainHandler.removeCallbacks(edgeHold)
   if(registered)runCatching{launcher.unregisterCallback(appCallback)}
   appWorker.shutdownNow();iconWorker.shutdownNow();iconWaiters.clear();iconCache.evictAll();super.onDestroy()
  }
@@ -499,7 +505,7 @@ class HomeActivity : ComponentActivity() {
   val canvas=Canvas(bitmap);canvas.scale(w.toFloat()/source.width.coerceAtLeast(1),h.toFloat()/source.height.coerceAtLeast(1));source.draw(canvas)
   val shadow=ImageView(this).apply{setImageBitmap(bitmap);alpha=.88f;scaleType=ImageView.ScaleType.FIT_CENTER;layout(0,0,w,h)}
   dragItem=item;dragShadow=shadow;dragging=true;gestureAllowed=false;drawerDismissAllowed=false;cancelChild=true
-  dragStartX=fingerX;dragStartY=fingerY;dragMoved=false
+  dragStartX=fingerX;dragStartY=fingerY;dragMoved=false;dragOriginPage=state.page;previewSide=0;edgeDirection=0;edgeLatched=false
   if(item.fromDrawer){
    (getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(root.windowToken,0)
    drawer=false;render()
@@ -508,17 +514,66 @@ class HomeActivity : ComponentActivity() {
  }
  private fun moveDrag(x:Float,y:Float){
   val origin=IntArray(2);root.getLocationOnScreen(origin)
-  dragShadow?.let{v->v.translationX=x-origin[0]-v.width/2f;v.translationY=y-origin[1]-v.height/2f}
+  dragShadow?.let{v->
+   v.translationX=(x-origin[0]-v.width/2f).coerceIn(0f,(root.width-v.width).coerceAtLeast(0).toFloat())
+   v.translationY=(y-origin[1]-v.height/2f).coerceIn(0f,(root.height-v.height).coerceAtLeast(0).toFloat())
+  }
   if(abs(x-dragStartX)>dp(8)||abs(y-dragStartY)>dp(8))dragMoved=true
   highlight(hitSlot(x,y))
+  if(!fingerDown||!dragMoved){mainHandler.removeCallbacks(edgeHold);return}
+  val workspace=homeScroll
+  val workspaceBounds=Rect()
+  val inWorkspace=workspace!=null&&workspace.getLocalVisibleRect(workspaceBounds)&&run{
+   val p=IntArray(2);workspace.getLocationOnScreen(p);workspaceBounds.offset(p[0],p[1])
+   y>=workspaceBounds.top&&y<workspaceBounds.bottom
+  }
+  val side=if(inWorkspace)EdgeDrag.direction(x-origin[0],root.width,dp(30))else 0
+  if(side!=edgeDirection){
+   mainHandler.removeCallbacks(edgeHold);edgeDirection=side;edgeLatched=false
+  }
+  if(side!=0&&!edgeLatched){
+   edgeLatched=true;mainHandler.postDelayed(edgeHold,650L)
+  }
+ }
+ private fun switchDragPage(){
+  if(!dragging||!fingerDown||state.locked||edgeDirection==0)return
+  val count=state.pages.size-(if(previewSide!=0)1 else 0)
+  val decision=EdgeDrag.next(state.page,count,previewSide,edgeDirection,12) ?: return
+  highlight(null)
+  if(previewSide!=0&&decision.previewSide==0)state.pages.removeAt(state.pages.lastIndex)
+  if(previewSide==0&&decision.previewSide!=0)state.pages.add(mutableListOf())
+  previewSide=decision.previewSide;state.page=decision.page
+  dragMoved=true;render()
+  if(previewSide!=0)toast("New page — drop to keep it")
+  root.post{if(dragging)moveDrag(fingerX,fingerY)}
+ }
+ private fun discardPreview(){
+  if(previewSide!=0){state.pages.removeAt(state.pages.lastIndex);previewSide=0}
+ }
+ private fun keepPreview(){
+  if(previewSide<0){
+   val page=state.pages.removeAt(state.pages.lastIndex)
+   state.pages.add(0,page)
+   for(i in widgets.indices){val w=widgets[i];widgets[i]=(w.first+1) to w.second}
+   state.homePage+=1
+   state.page=0
+  }
+  previewSide=0
  }
  private fun finishDrag(commit:Boolean){
   val item=dragItem ?: return
+  mainHandler.removeCallbacks(edgeHold);edgeDirection=0;edgeLatched=false
   val slot=if(commit&&dragMoved&&!state.locked)hitSlot(fingerX,fingerY)else null
   dragShadow?.let{root.overlay.remove(it)};dragShadow=null;dragItem=null
   highlight(null);dragging=false;cancelChild=false
-  val same=slot!=null&&!item.fromDrawer&&item.page==state.page&&item.dock==slot.dock&&(if(slot.dock)state.dock else state.pages[state.page]).getOrNull(slot.index)==item.key
-  val saved=if(slot!=null&&!same)dropAt(item,slot)else false
+  val same=slot!=null&&!item.fromDrawer&&item.dock==slot.dock&&(slot.dock||item.page==state.page)&&(if(slot.dock)state.dock else state.pages[state.page]).getOrNull(slot.index)==item.key
+  if(previewSide!=0&&slot?.dock==true){discardPreview();state.page=dragOriginPage}
+  val changed=slot!=null&&!same&&applyDrop(item,slot)
+  val saved=if(changed){keepPreview();save()}else false
+  if(!saved){
+   discardPreview()
+   state.page=dragOriginPage.coerceIn(0,state.pages.lastIndex)
+  }
   if(item.fromDrawer&&commit&&dragMoved&&!saved&&slot==null)toast("Drop on a home or dock position")
   refreshAfterDrag=false;render()
   if(commit&&(!dragMoved||same)){
@@ -528,15 +583,18 @@ class HomeActivity : ComponentActivity() {
  private data class DragItem(val key:String,val fromDrawer:Boolean,val dock:Boolean,val page:Int)
  private fun homeMenu(key:String,dock:Boolean){
   if(state.locked)return
-  AlertDialog.Builder(this).setTitle(label(key)).setItems(arrayOf("Remove from layout","App info","Add widget","Launcher settings")){_,i->
-   val list=if(dock)state.dock else state.pages[state.page]
-   when(i){
-    0->{val index=list.indexOf(key);if(index>=0){list[index]="";save();render()}}
-    1->appInfo(key)
-    2->pickWidget()
-    3->settings()
+  sheet(label(key),if(dock)"Dock shortcut" else "Home screen shortcut"){body,dialog->
+   fun entry(glyph:String,title:String,subtitle:String,action:()->Unit){
+    body.addView(actionRow(glyph,title,subtitle){dialog.dismiss();action()});body.addView(gap(7))
    }
-  }.show()
+   entry("remove","Remove from layout","Keep the application installed"){
+    val list=if(dock)state.dock else state.pages[state.page]
+    val index=list.indexOf(key);if(index>=0){list[index]="";save();render()}
+   }
+   if(!key.startsWith("folder:"))entry("info","App info","Open Android application details"){appInfo(key)}
+   entry("widgets","Add widget","Personalise this home screen"){pickWidget()}
+   entry("settings","Launcher settings","Configure your FW experience"){settings()}
+  }
  }
  private fun hitSlot(x:Float,y:Float):DropSlot?{
   val candidates=dropSlots.mapNotNull{slot->
@@ -554,7 +612,7 @@ class HomeActivity : ComponentActivity() {
   highlighted?.foreground=null;highlighted=next
   next?.foreground=shape(Color.argb(65,128,186,255),12,blue)
  }
- private fun dropAt(item:DragItem,slot:DropSlot):Boolean{
+ private fun applyDrop(item:DragItem,slot:DropSlot):Boolean{
   val dest=if(slot.dock)state.dock else state.pages[state.page]
   val source=if(item.fromDrawer)null else if(item.dock)state.dock else state.pages.getOrNull(item.page)
   val sourceIndex=source?.indexOf(item.key) ?: -1
@@ -579,16 +637,25 @@ class HomeActivity : ComponentActivity() {
    dest[slot.index]=item.key
    if(source!=null)source[sourceIndex]=""
   }else return false
-  return save()
+  return true
  }
  private fun appInfo(key:String) {
   ComponentName.unflattenFromString(key)?.let { c -> runCatching { startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,Uri.parse("package:"+c.packageName))) } }
  }
- private fun appMenu(key:String) {
-  AlertDialog.Builder(this).setTitle(label(key)).setItems(arrayOf("Add to home page","Add to dock","Add to folder","App info")){_,i->
-   when(i){0,1->{if(state.add(key,i==1)){save();drawer=false;render()}else toast("Layout locked, full or already added")}
-    2->addToFolder(key);3->appInfo(key)}
-  }.show()
+ private fun appMenu(key:String){
+  sheet(label(key),"Application shortcuts"){body,dialog->
+   fun entry(glyph:String,title:String,subtitle:String,action:()->Unit){
+    body.addView(actionRow(glyph,title,subtitle){dialog.dismiss();action()});body.addView(gap(7))
+   }
+   fun add(dock:Boolean){
+    if(state.add(key,dock)){if(save()){drawer=false;render()}else render()}
+    else toast("Layout locked, full or already added")
+   }
+   entry("home","Add to home page","Pin to the current page"){add(false)}
+   entry("plus","Add to dock","Keep this app available across pages"){add(true)}
+   entry("folder","Add to folder","Organise your shortcuts"){addToFolder(key)}
+   entry("info","App info","Open Android application details"){appInfo(key)}
+  }
  }
  private fun addToFolder(key:String) {
   if(state.locked){toast("Layout locked");return}
