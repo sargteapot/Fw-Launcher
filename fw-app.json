@@ -1,0 +1,11 @@
+{
+  "schema": 1,
+  "publish": true,
+  "id": "launcher",
+  "name": "FW Launcher",
+  "packageName": "nz.co.fordwalls.launcher",
+  "status": "experimental",
+  "description": "Android home screen replacement with swipe navigation, searchable app drawer, folders, dock and native widgets. Keep your existing launcher as a fallback.",
+  "certificateSha256": "57c6f941941c86d88f73b8b01633e8f57be2cf8c1c2a648c88faebed2fb0437c",
+  "iconPath": "art/launcher.svg"
+}
