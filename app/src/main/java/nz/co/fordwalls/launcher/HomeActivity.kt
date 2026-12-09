@@ -12,6 +12,7 @@ import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Process
 import android.provider.Settings
@@ -34,7 +35,7 @@ class HomeActivity : Activity() {
  private val white = Color.WHITE
  private val prefs by lazy { getSharedPreferences("fw", MODE_PRIVATE) }
  private val store by lazy { AtomicFile(File(filesDir,"layout.json")) }
- private val launcher by lazy { getSystemService(LauncherApps::class.java) }
+ private val launcher by lazy { requireNotNull(getSystemService(LauncherApps::class.java)) }
  private val manager by lazy { AppWidgetManager.getInstance(this) }
  private val host by lazy { AppWidgetHost(this, 1942) }
  private var state = LayoutState()
@@ -45,6 +46,7 @@ class HomeActivity : Activity() {
  private var drawer = false
  private var checking = false
  private var updateMessage = ""
+ private var recoveryNeeded = false
  private lateinit var root: LinearLayout
  private data class App(val key:String,val label:String,val component:ComponentName)
  private var apps = listOf<App>()
@@ -86,6 +88,7 @@ class HomeActivity : Activity() {
   }.distinctBy { it.key }.sortedBy { it.label.lowercase() } }.getOrDefault(apps)
  }
  private fun save() {
+  if(recoveryNeeded){toast("Layout recovery required; changes will not be saved");return}
   val json=JSONObject().put("schema",1).put("columns",state.columns).put("page",state.page).put("locked",state.locked)
    .put("pages",JSONArray(state.pages.map{JSONArray(it)})).put("dock",JSONArray(state.dock))
    .put("folders",JSONObject(folders.mapValues{JSONArray(it.value)}))
@@ -109,6 +112,7 @@ class HomeActivity : Activity() {
    state=restored; folders.putAll(fs); widgets.addAll(ws)
   } catch(e:Exception) {
    // Preserve unreadable data, never silently overwrite the only recovery copy.
+   recoveryNeeded=true
    runCatching { File(filesDir,"layout-unreadable-"+System.currentTimeMillis()+".json").writeBytes(store.readFully()) }
    toast("Layout recovery needed; original retained where possible")
   }
@@ -184,8 +188,10 @@ class HomeActivity : Activity() {
   root=col().apply { setPadding(dp(10),dp(4),dp(10),dp(8));setBackgroundColor(if(drawer) navy else Color.TRANSPARENT) }
   setContentView(root)
   root.setOnApplyWindowInsetsListener{v,i->
-   val insets=i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
-   v.setPadding(dp(10)+insets.left,dp(4)+insets.top,dp(10)+insets.right,dp(8)+insets.bottom);i
+   if(Build.VERSION.SDK_INT >= 30) {
+    val insets=i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
+    v.setPadding(dp(10)+insets.left,dp(4)+insets.top,dp(10)+insets.right,dp(8)+insets.bottom)
+   } else { v.setPadding(dp(10)+i.systemWindowInsetLeft,dp(4)+i.systemWindowInsetTop,dp(10)+i.systemWindowInsetRight,dp(8)+i.systemWindowInsetBottom) };i
   }
   root.requestApplyInsets()
   if(drawer){renderDrawer();return}
@@ -223,10 +229,10 @@ class HomeActivity : Activity() {
   populate("");root.isFocusableInTouchMode=true;root.requestFocus()
  }
  private fun settings() {
-  val options=arrayOf("Set / change default home","Add home page","Grid columns: "+state.columns,"Layout lock: "+state.locked,"Add Android widget","Open FW Hub","Automatic update checks: "+prefs.getBoolean("autoCheck",true),"Check launcher releases","Android settings")
+  val options=arrayOf("Set / change default home","Add home page","Grid columns: "+state.columns,"Layout lock: "+state.locked,"Add Android widget","Open FW Hub","Automatic update checks: "+prefs.getBoolean("autoCheck",true),"Check launcher releases"+(if(updateMessage.isNotEmpty()) " • last check available" else ""),"Android settings")
   AlertDialog.Builder(this).setTitle("FW Launcher • Alpha").setItems(options){_,i->
    when(i){
-    0->{val rm=getSystemService(RoleManager::class.java);if(!rm.isRoleHeld(RoleManager.ROLE_HOME))startActivityForResult(rm.createRequestRoleIntent(RoleManager.ROLE_HOME),51) else startActivity(Intent(Settings.ACTION_HOME_SETTINGS))}
+    0->{val rm=requireNotNull(getSystemService(RoleManager::class.java));if(!rm.isRoleHeld(RoleManager.ROLE_HOME))startActivityForResult(rm.createRequestRoleIntent(RoleManager.ROLE_HOME),51) else startActivity(Intent(Settings.ACTION_HOME_SETTINGS))}
     1->{if(!state.locked && state.pages.size<12){state.pages.add(mutableListOf());state.page=state.pages.lastIndex;save();render()}}
     2->{if(!state.locked)AlertDialog.Builder(this).setTitle("Grid columns").setItems((3..7).map{it.toString()}.toTypedArray()){_,p->state.columns=p+3;save();render()}.show()}
     3->{state.locked=!state.locked;save();render()}
@@ -273,7 +279,7 @@ class HomeActivity : Activity() {
     c.setRequestProperty("Accept","application/vnd.github+json")
     when(c.responseCode){
      404->"No stable release published yet."
-     200->{val body=c.inputStream.bufferedReader().use{it.readText()};require(body.length<262144);val tag=JSONObject(body).getString("tag_name");"Latest published release: "+tag+". Verify signing and catalogue status before installing."}
+     200->{val body=c.inputStream.bufferedReader().use { reader -> val buf=CharArray(4096); val out=StringBuilder(); while(true){val n=reader.read(buf);if(n<0)break;require(out.length+n<=262144);out.append(buf,0,n)};out.toString() };val tag=JSONObject(body).getString("tag_name");"Latest published release: "+tag+". Verify signing and catalogue status before installing."}
      else->"Release check unavailable."
     }
    }.getOrDefault("Release check unavailable.")
