@@ -487,7 +487,7 @@ class HomeActivity : ComponentActivity() {
   val sourceIndex=source?.indexOf(item.key) ?: -1
   if(!item.fromDrawer && sourceIndex<0)return false
   val target=dest.getOrNull(slot.index).orEmpty()
-  if(target==item.key)return
+  if(target==item.key)return false
   if(item.key in dest && source!==dest){toast("Already on this screen");return false}
   if(target.startsWith("folder:") && !item.key.startsWith("folder:")){
    val list=folders[target.removePrefix("folder:")] ?: return false
@@ -505,7 +505,7 @@ class HomeActivity : ComponentActivity() {
    while(dest.size<=slot.index)dest.add("")
    dest[slot.index]=item.key
    if(source!=null)source[sourceIndex]=""
-  }else return
+  }else return false
   return save()
  }
  private fun appInfo(key:String) {
