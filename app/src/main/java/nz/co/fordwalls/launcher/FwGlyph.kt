@@ -25,6 +25,14 @@ class FwGlyph(context:Context,private val kind:String,private val tint:Int):View
    "settings"->{c.drawCircle(12f,12f,6f,p);c.drawCircle(12f,12f,2.3f,p);for(i in 0..7){val a=i*Math.PI/4;line((12+6*kotlin.math.cos(a)).toFloat(),(12+6*kotlin.math.sin(a)).toFloat(),(12+9*kotlin.math.cos(a)).toFloat(),(12+9*kotlin.math.sin(a)).toFloat())}}
    "plus"->{rect(3f,3f,21f,21f);line(7f,12f,17f,12f);line(12f,7f,12f,17f)}
    "lock","unlock"->{rect(5f,10f,19f,21f);if(kind=="lock")c.drawArc(8f,3f,16f,13f,180f,180f,false,p)else c.drawArc(11f,3f,19f,13f,180f,180f,false,p);c.drawCircle(12f,15f,1f,p);line(12f,16f,12f,18f)}
+   "sort"->{line(4f,6f,16f,6f);line(4f,12f,13f,12f);line(4f,18f,10f,18f);line(20f,4f,20f,19f);path(17f,16f,20f,19f,23f,16f)}
+   "folder"->{path(3f,8f,3f,5f,10f,5f,13f,8f,21f,8f,21f,20f,3f,20f,3f,8f)}
+   "chart"->{line(4f,20f,21f,20f);line(7f,17f,7f,12f);line(12f,17f,12f,8f);line(17f,17f,17f,4f)}
+   "shuffle"->{path(3f,6f,7f,6f,17f,18f,21f,18f);path(17f,14f,21f,18f,17f,22f);path(3f,18f,7f,18f,10f,14f);path(14f,9f,17f,6f,21f,6f);path(17f,2f,21f,6f,17f,10f)}
+   "check"->path(4f,12f,9f,17f,20f,6f)
+   "resize"->{rect(5f,5f,19f,19f);path(8f,16f,16f,8f);path(12f,8f,16f,8f,16f,12f);path(8f,12f,8f,16f,12f,16f)}
+   "clock","history"->{c.drawCircle(12f,12f,9f,p);path(12f,6f,12f,12f,16f,14f)}
+   "refresh"->{c.drawArc(4f,4f,20f,20f,40f,270f,false,p);path(15f,4f,20f,4f,20f,9f)}
    else->path(9f,6f,15f,12f,9f,18f)
   }
   c.restore()

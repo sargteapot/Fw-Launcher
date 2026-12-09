@@ -22,3 +22,6 @@ Sixth-alpha retry: fix remaining Boolean return, increase bounded icon cache, fi
 
 ## 0.7.0-alpha
 Drawer sort selector, custom app groups and order editor, most-used sorting and session-stable random order. Existing extra tabs remain unchanged. Tests for grouping and shuffle stability.
+
+## 0.8.0-alpha
+Redesigned FW Launcher settings with grouped cards, switches and local icons. Move drawer sort and custom group management into settings; keep custom group navigation in drawer. Preserve all existing preferences.

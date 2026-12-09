@@ -229,6 +229,23 @@ class HomeActivity : ComponentActivity() {
   r.addView(FwGlyph(this,"chevron",muted),LinearLayout.LayoutParams(dp(18),dp(18)))
   return r
  }
+ private fun toggleRow(glyph:String,title:String,subtitle:String,checked:Boolean,change:(Boolean)->Boolean):View{
+  val r=row().apply{background=shape(panel,14,line);setPadding(dp(12),dp(10),dp(12),dp(10));minimumHeight=dp(60)}
+  r.addView(FwGlyph(this,glyph,blue),LinearLayout.LayoutParams(dp(24),dp(24)).apply{marginEnd=dp(14)})
+  val labels=col();labels.addView(heading(title,15f));labels.addView(detail(subtitle))
+  r.addView(labels,LinearLayout.LayoutParams(0,-2,1f))
+  val toggle=Switch(this).apply{
+   isChecked=checked;contentDescription=title;showText=false
+   thumbTintList=ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(blue,muted))
+   trackTintList=ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf(Color.rgb(21,87,166),line))
+  }
+  var resetting=false
+  toggle.setOnCheckedChangeListener{_,value->
+   if(!resetting&&!change(value)){resetting=true;toggle.isChecked=!value;resetting=false}
+  }
+  r.addView(toggle,LinearLayout.LayoutParams(-2,-2))
+  return r
+ }
  private fun actionTile(glyph:String,title:String,action:()->Unit):View{
   val v=col().apply{gravity=Gravity.CENTER;background=touchSurface(Color.rgb(24,47,70),18,Color.rgb(47,81,111));setPadding(dp(5),dp(14),dp(5),dp(12));minimumHeight=dp(86);isClickable=true;isFocusable=true;contentDescription=title;setOnClickListener{action()}}
   v.addView(FwGlyph(this,glyph,blue),LinearLayout.LayoutParams(dp(26),dp(26)))
@@ -709,11 +726,33 @@ class HomeActivity : ComponentActivity() {
   if(!prefs.edit().putString("drawerSort",drawerSort.name).putString("drawerGroups",data.toString()).putInt("drawerGroup",drawerGroup).commit())toast("Drawer preferences could not be saved")
  }
  private fun sortMenu(refresh:()->Unit){
-  val values=DrawerSort.entries
-  AlertDialog.Builder(this).setTitle("Arrange applications").setSingleChoiceItems(values.map{it.title}.toTypedArray(),values.indexOf(drawerSort)){dialog,i->
-   val next=values[i];if(next==DrawerSort.RANDOM&&drawerSort!=next)randomOrder=apps.map{it.key}.shuffled()
-   drawerSort=next;saveDrawerOrder();dialog.dismiss();refresh()
-  }.setNegativeButton("Cancel",null).show()
+  sheet("App sorting","Choose how All apps is arranged"){body,dialog->
+   val choices=listOf(
+    Triple(DrawerSort.ALPHABETICAL,"sort","Traditional A–Z ordering"),
+    Triple(DrawerSort.CUSTOM,"folder","Your own groups and app order"),
+    Triple(DrawerSort.MOST_USED,"chart","Frequently opened apps first"),
+    Triple(DrawerSort.RANDOM,"shuffle","A fresh shuffle every time you open the drawer")
+   )
+   choices.forEach{(mode,glyph,description)->
+    body.addView(actionRow(if(mode==drawerSort)"check" else glyph,mode.title,description+(if(mode==drawerSort)"  •  Selected" else "")){
+     if(mode==DrawerSort.RANDOM&&drawerSort!=mode)randomOrder=apps.map{it.key}.shuffled()
+     drawerSort=mode;saveDrawerOrder();dialog.dismiss();refresh()
+    });body.addView(gap(8))
+   }
+  }
+ }
+ private fun groupSettings(){
+  sheet("Custom groups","Create and organise your app categories"){body,dialog->
+   body.addView(actionRow("plus","New group","Create a category"){dialog.dismiss();groupNameDialog(null){groupSettings()}})
+   body.addView(sectionLabel("YOUR GROUPS"))
+   val installedKeys=apps.map{it.key}
+   arrangement.groups.forEachIndexed{i,g->
+    val count=arrangement.keysFor(i,installedKeys).size
+    body.addView(actionRow("folder",g.name,"$count "+if(count==1)"app" else "apps"){
+     dialog.dismiss();drawerGroup=i;saveDrawerOrder();manageDrawerGroups{groupSettings()}
+    });body.addView(gap(7))
+   }
+  }
  }
  private fun groupNameDialog(index:Int?,refresh:()->Unit){
   val input=EditText(this).apply{hint="Group name";setSingleLine();setText(index?.let{arrangement.groups[it].name}.orEmpty());setSelectAllOnFocus(true)}
@@ -791,7 +830,6 @@ class HomeActivity : ComponentActivity() {
   val search=EditText(this).apply{hint="Search applications";setSingleLine();setTextColor(white);setHintTextColor(Color.rgb(169,184,201));background=shape(panel,16,line);setPadding(dp(14),dp(10),dp(14),dp(10));minHeight=dp(48)}
   root.addView(search)
   val tabs=row().apply{setPadding(0,dp(6),0,dp(6))};root.addView(tabs)
-  val orderControls=row();root.addView(orderControls)
   val groupControls=col();root.addView(groupControls)
   val empty=text("",14f).apply{visibility=View.GONE;setPadding(dp(8),dp(20),dp(8),dp(20))}
   root.addView(empty)
@@ -820,17 +858,14 @@ class HomeActivity : ComponentActivity() {
      DrawerSort.RANDOM->{randomOrder=DrawerArrangement.sessionOrder(randomOrder,apps.map{it.key});val byKey=filtered.associateBy{it.key};randomOrder.mapNotNull{byKey[it]}}
     }
    }
-   empty.text=when(drawerTab){1->"Apps you open from FW Launcher appear here.";2->"No matching apps installed or updated in the past two weeks.";else->if(drawerSort==DrawerSort.CUSTOM&&q.isBlank())"No apps in this group. Choose Edit groups to add some." else "No matching apps."}
+   empty.text=when(drawerTab){1->"Apps you open from FW Launcher appear here.";2->"No matching apps installed or updated in the past two weeks.";else->if(drawerSort==DrawerSort.CUSTOM&&q.isBlank())"No apps in this group. Edit groups in Launcher settings." else "No matching apps."}
    empty.visibility=if(visible.isEmpty())View.VISIBLE else View.GONE
    if(previous!=visible){adapter.notifyDataSetChanged();grid.setSelection(0)}
   }
   fun showOrder(){
-   orderControls.removeAllViews();groupControls.removeAllViews()
-   orderControls.visibility=if(drawerTab==0)View.VISIBLE else View.GONE
+   groupControls.removeAllViews()
    groupControls.visibility=if(drawerTab==0&&drawerSort==DrawerSort.CUSTOM)View.VISIBLE else View.GONE
-   if(drawerTab!=0)return
-   addEqual(orderControls,button("Sort: "+drawerSort.title+"  ▾"){sortMenu{showOrder();populate()}})
-   if(drawerSort!=DrawerSort.CUSTOM)return
+   if(drawerTab!=0||drawerSort!=DrawerSort.CUSTOM)return
    val chips=row()
    val scroller=HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=false;addView(chips)}
    groupControls.addView(scroller)
@@ -840,7 +875,6 @@ class HomeActivity : ComponentActivity() {
     chips.addView(chip,LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(6)})
     if(i==drawerGroup)scroller.post{scroller.smoothScrollTo(chip.left,0)}
    }
-   groupControls.addView(button("Edit groups"){manageDrawerGroups{showOrder();populate()}})
   }
   fun showTabs(){
    tabs.removeAllViews()
@@ -857,28 +891,49 @@ class HomeActivity : ComponentActivity() {
   })
   showTabs();showOrder();populate();drawerRefresh={val savedPosition=grid.firstVisiblePosition;populate();adapter.notifyDataSetChanged();if(grid.count>0)grid.setSelection(savedPosition.coerceIn(0,grid.count-1))};root.isFocusableInTouchMode=true;root.requestFocus()
  }
- private fun settings() {
-  val options=arrayOf("Set / change default home","Add home page","Grid columns: "+state.columns,"Layout lock: "+state.locked,"Add Android widget","Drawer tabs","Automatic update checks: "+prefs.getBoolean("autoCheck",true),"Check launcher releases"+(if(updateMessage.isNotEmpty()) " • last check available" else ""),"Android settings","Icon size","Clear frequent app history")
-  AlertDialog.Builder(this).setTitle("FW Launcher • Alpha").setItems(options){_,i->
-   when(i){
-    0->{val rm=requireNotNull(getSystemService(RoleManager::class.java));if(!rm.isRoleHeld(RoleManager.ROLE_HOME))startActivityForResult(rm.createRequestRoleIntent(RoleManager.ROLE_HOME),51) else startActivity(Intent(Settings.ACTION_HOME_SETTINGS))}
-    1->addPage()
-    2->{if(!state.locked)AlertDialog.Builder(this).setTitle("Grid columns").setItems((3..7).map{it.toString()}.toTypedArray()){_,p->state.columns=p+3;save();render()}.show()}
-    3->{state.locked=!state.locked;save();render()}
-    4->pickWidget()
-    5->{
-     val keys=arrayOf("frequentTab","recentTab")
-     val checked=BooleanArray(2){prefs.getBoolean(keys[it],true)}
-     AlertDialog.Builder(this).setTitle("Optional drawer tabs").setMultiChoiceItems(arrayOf("Frequent","New & updated"),checked){_,i,value->checked[i]=value}
-      .setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->prefs.edit().putBoolean(keys[0],checked[0]).putBoolean(keys[1],checked[1]).apply()}.show()
-    }
-    6->{prefs.edit().putBoolean("autoCheck",!prefs.getBoolean("autoCheck",true)).apply();toast("Update preference saved")}
-    7->checkUpdates(true)
-    8->startActivity(Intent(Settings.ACTION_SETTINGS))
-    9->{val sizes=listOf(36,40,45,50,56,64);AlertDialog.Builder(this).setTitle("Icon size").setItems(sizes.map{it.toString()+" dp"}.toTypedArray()){_,i->prefs.edit().putInt("iconSize",sizes[i]).apply();render()}.show()}
-    10->AlertDialog.Builder(this).setTitle("Clear frequent app history?").setNegativeButton("Cancel",null).setPositiveButton("Clear"){_,_->usage.edit().clear().apply()}.show()
+ private fun settings(){
+  sheet("Launcher settings","Personalise your FW experience"){body,dialog->
+   fun open(action:()->Unit){dialog.dismiss();action()}
+   fun entry(glyph:String,title:String,subtitle:String,action:()->Unit){
+    body.addView(actionRow(glyph,title,subtitle){open(action)});body.addView(gap(7))
    }
-  }.setNegativeButton("Close",null).show()
+   fun toggle(glyph:String,title:String,subtitle:String,value:Boolean,change:(Boolean)->Boolean){
+    body.addView(toggleRow(glyph,title,subtitle,value,change));body.addView(gap(7))
+   }
+   fun preference(key:String,value:Boolean):Boolean{
+    val ok=prefs.edit().putBoolean(key,value).commit()
+    if(!ok)toast("Preference could not be saved")
+    return ok
+   }
+   body.addView(sectionLabel("HOME SCREEN"))
+   entry("home","Default launcher","Choose which Android launcher opens with Home"){
+    val rm=requireNotNull(getSystemService(RoleManager::class.java))
+    if(!rm.isRoleHeld(RoleManager.ROLE_HOME))startActivityForResult(rm.createRequestRoleIntent(RoleManager.ROLE_HOME),51) else startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+   }
+   entry("plus","Add home page","Create another space for your apps"){addPage()}
+   entry("widgets","Grid columns",state.columns.toString()+" columns"){
+    if(state.locked){toast("Unlock the layout first");settings()}
+    else AlertDialog.Builder(this).setTitle("Grid columns").setSingleChoiceItems((3..7).map{it.toString()}.toTypedArray(),state.columns-3){d,p->state.columns=p+3;save();render();d.dismiss();settings()}.setNegativeButton("Cancel",null).show()
+   }
+   entry("resize","Icon size",prefs.getInt("iconSize",45).toString()+" dp"){
+    val sizes=listOf(36,40,45,50,56,64)
+    AlertDialog.Builder(this).setTitle("Icon size").setSingleChoiceItems(sizes.map{it.toString()+" dp"}.toTypedArray(),sizes.indexOf(prefs.getInt("iconSize",45))){d,i->prefs.edit().putInt("iconSize",sizes[i]).apply();render();d.dismiss();settings()}.setNegativeButton("Cancel",null).show()
+   }
+   toggle("lock","Lock layout","Prevent accidental changes to icons and widgets",state.locked){value->state.locked=value;val ok=save();render();ok}
+   entry("widgets","Add widget","Choose a native Android widget"){pickWidget()}
+   body.addView(sectionLabel("APP DRAWER"))
+   entry("sort","App sorting",drawerSort.title){sortMenu{settings()}}
+   entry("folder","Manage custom groups","Create categories and arrange their apps"){groupSettings()}
+   toggle("chart","Frequent tab","Show apps you frequently open",prefs.getBoolean("frequentTab",true)){preference("frequentTab",it)}
+   toggle("clock","New & updated tab","Show recently installed or updated apps",prefs.getBoolean("recentTab",true)){preference("recentTab",it)}
+   entry("history","Clear frequent app history","Reset your local usage counts"){
+    AlertDialog.Builder(this).setTitle("Clear frequent app history?").setMessage("This clears FW Launcher’s local launch counts only.").setNegativeButton("Cancel",null).setPositiveButton("Clear"){_,_->usage.edit().clear().apply();settings()}.show()
+   }
+   body.addView(sectionLabel("SYSTEM & UPDATES"))
+   toggle("refresh","Automatic update checks","Check for release information",prefs.getBoolean("autoCheck",true)){preference("autoCheck",it)}
+   entry("refresh","Check launcher releases",if(updateMessage.isEmpty())"View release information" else "Last check available"){checkUpdates(true)}
+   entry("settings","Android settings","Open your device settings"){startActivity(Intent(Settings.ACTION_SETTINGS))}
+  }
  }
  private fun pickWidget() {
   if(state.locked){toast("Unlock the layout first");return}
