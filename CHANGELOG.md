@@ -19,3 +19,6 @@ FW-branded personalisation bottom sheet with quick action tiles and labelled hom
 Performance pass: asynchronous app discovery and icon decoding, recycled drawer tiles, bounded icon cache, widget host reuse, pointer-owned drag and tolerant slot targeting. Existing layout and signer retained. Device testing pending.
 
 Sixth-alpha retry: fix remaining Boolean return, increase bounded icon cache, fixed drawer tile height and fewer repeated icon/label/layout updates.
+
+## 0.7.0-alpha
+Drawer sort selector, custom app groups and order editor, most-used sorting and session-stable random order. Existing extra tabs remain unchanged. Tests for grouping and shuffle stability.

@@ -73,6 +73,10 @@ class HomeActivity : ComponentActivity() {
  private var pendingPage = 0
  private var drawer = false
  private var drawerTab=0
+ private var drawerSort=DrawerSort.ALPHABETICAL
+ private var drawerGroup=0
+ private var arrangement=DrawerArrangement()
+ private var randomOrder=listOf<String>()
  private var gestureX=0f
  private var gestureY=0f
  private var gestureStarted=0L
@@ -134,6 +138,7 @@ class HomeActivity : ComponentActivity() {
    override fun handleOnBackPressed(){if(drawer){closeDrawer()}else if(state.page!=state.homePage){state.goHome();render()}}
   })
   restore()
+  restoreDrawerOrder()
   state.goHome()
   pendingWidget=savedInstanceState?.getInt("pending",-1) ?: -1
   pendingPage=savedInstanceState?.getInt("pendingPage",0) ?: 0
@@ -160,7 +165,7 @@ class HomeActivity : ComponentActivity() {
   if(prefs.getBoolean("autoCheck",true) && System.currentTimeMillis()-prefs.getLong("lastCheck",0)>86400000L) checkUpdates(false)
  }
  override fun onNewIntent(intent:Intent) { super.onNewIntent(intent);if(dragging)finishDrag(false);val changed=drawer||state.page!=state.homePage;drawer=false;state.goHome();if(changed)render() }
- private fun openDrawer(){drawer=true;drawerTab=0;render()}
+ private fun openDrawer(){drawer=true;drawerTab=0;randomOrder=apps.map{it.key}.shuffled();render()}
  private fun closeDrawer(){
   (getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(root.windowToken,0)
   drawer=false;render()
@@ -684,6 +689,99 @@ class HomeActivity : ComponentActivity() {
    }.setNegativeButton("Cancel",null).show()
   }.setNegativeButton("Close",null).show()
  }
+ private fun restoreDrawerOrder(){
+  drawerSort=runCatching{DrawerSort.valueOf(prefs.getString("drawerSort","ALPHABETICAL") ?: "ALPHABETICAL")}.getOrDefault(DrawerSort.ALPHABETICAL)
+  arrangement=runCatching{
+   val stored=JSONArray(prefs.getString("drawerGroups","[]") ?: "[]")
+   require(stored.length()<=64)
+   val groups=MutableList(stored.length()){i->
+    val j=stored.getJSONObject(i);val keys=j.getJSONArray("keys")
+    require(keys.length()<=10000)
+    DrawerGroup(j.getString("name"),MutableList(keys.length()){k->keys.getString(k)})
+   }
+   DrawerArrangement(groups).also{it.normalize()}
+  }.getOrDefault(DrawerArrangement())
+  drawerGroup=prefs.getInt("drawerGroup",0).coerceIn(0,arrangement.groups.lastIndex)
+ }
+ private fun saveDrawerOrder(){
+  val data=JSONArray()
+  arrangement.groups.forEach{g->data.put(JSONObject().put("name",g.name).put("keys",JSONArray(g.keys)))}
+  if(!prefs.edit().putString("drawerSort",drawerSort.name).putString("drawerGroups",data.toString()).putInt("drawerGroup",drawerGroup).commit())toast("Drawer preferences could not be saved")
+ }
+ private fun sortMenu(refresh:()->Unit){
+  val values=DrawerSort.entries
+  AlertDialog.Builder(this).setTitle("Arrange applications").setSingleChoiceItems(values.map{it.title}.toTypedArray(),values.indexOf(drawerSort)){dialog,i->
+   val next=values[i];if(next==DrawerSort.RANDOM&&drawerSort!=next)randomOrder=apps.map{it.key}.shuffled()
+   drawerSort=next;saveDrawerOrder();dialog.dismiss();refresh()
+  }.setNegativeButton("Cancel",null).show()
+ }
+ private fun groupNameDialog(index:Int?,refresh:()->Unit){
+  val input=EditText(this).apply{hint="Group name";setSingleLine();setText(index?.let{arrangement.groups[it].name}.orEmpty());setSelectAllOnFocus(true)}
+  val dialog=AlertDialog.Builder(this).setTitle(if(index==null)"New group" else "Rename group").setView(input).setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
+  dialog.setOnShowListener{
+   dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+    val name=input.text.toString().trim()
+    if(!arrangement.validName(name,index)){input.error="Choose a unique name";return@setOnClickListener}
+    if(index==null){if(arrangement.groups.size>=64){toast("Group limit reached");return@setOnClickListener};arrangement.groups.add(DrawerGroup(name));drawerGroup=arrangement.groups.lastIndex}
+    else arrangement.groups[index].name=name
+    saveDrawerOrder();dialog.dismiss();refresh()
+   }
+  };dialog.show()
+ }
+ private fun editGroupMembers(index:Int,refresh:()->Unit){
+  val group=arrangement.groups.getOrNull(index) ?: return
+  val installed=apps.toList()
+  if(installed.isEmpty()){toast("No applications available");return}
+  val selected=BooleanArray(installed.size){installed[it].key in group.keys}
+  val labels=installed.map{app->
+   val owner=arrangement.ownerOf(app.key)
+   app.label+(if(owner>0&&owner!=index)"  •  "+arrangement.groups[owner].name else "")
+  }.toTypedArray()
+  AlertDialog.Builder(this).setTitle("Apps in "+group.name).setMultiChoiceItems(labels,selected){_,i,value->selected[i]=value}
+   .setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->
+    arrangement.setMembers(index,installed.map{it.key},installed.filterIndexed{i,_->selected[i]}.map{it.key})
+    saveDrawerOrder();refresh()
+   }.show()
+ }
+ private fun reorderGroupApps(index:Int,refresh:()->Unit){
+  val group=arrangement.groups.getOrNull(index) ?: return
+  val keys=arrangement.keysFor(index,apps.map{it.key}).toMutableList()
+  if(keys.size<2){toast("Add at least two apps to rearrange");return}
+  val layout=col().apply{setPadding(dp(12),dp(8),dp(12),dp(8))}
+  layout.addView(detail("Select an app, then move it up or down."))
+  val list=ListView(this).apply{choiceMode=AbsListView.CHOICE_MODE_SINGLE}
+  val labels=ArrayAdapter(this,android.R.layout.simple_list_item_single_choice,keys.map{label(it)}.toMutableList())
+  list.adapter=labels
+  layout.addView(list,LinearLayout.LayoutParams(-1,dp(260)))
+  var selected=0
+  list.setItemChecked(0,true);list.setOnItemClickListener{_,_,position,_->selected=position}
+  fun move(delta:Int){
+   val next=selected+delta;if(next !in keys.indices)return
+   java.util.Collections.swap(keys,selected,next);selected=next
+   labels.clear();labels.addAll(keys.map{label(it)});labels.notifyDataSetChanged();list.setItemChecked(selected,true);list.smoothScrollToPosition(selected)
+  }
+  val controls=row();addEqual(controls,button("Move up"){move(-1)});addEqual(controls,button("Move down"){move(1)});layout.addView(controls)
+  AlertDialog.Builder(this).setTitle("Reorder "+group.name).setView(layout).setNegativeButton("Cancel",null).setPositiveButton("Save"){_,_->
+   arrangement.setOrder(index,keys);saveDrawerOrder();refresh()
+  }.show()
+ }
+ private fun manageDrawerGroups(refresh:()->Unit){
+  drawerGroup=drawerGroup.coerceIn(0,arrangement.groups.lastIndex)
+  val index=drawerGroup
+  val group=arrangement.groups[index]
+  val options=mutableListOf("New group","Reorder apps in "+group.name)
+  if(index>0){options.add("Choose apps");options.add("Rename group");options.add("Move group left");options.add("Move group right");options.add("Delete group")}
+  AlertDialog.Builder(this).setTitle("Custom groups").setItems(options.toTypedArray()){_,i->
+   when(i){
+    0->groupNameDialog(null,refresh)
+    1->reorderGroupApps(index,refresh)
+    2->editGroupMembers(index,refresh)
+    3->groupNameDialog(index,refresh)
+    4,5->{val next=index+if(i==4)-1 else 1;if(next in 1..arrangement.groups.lastIndex){java.util.Collections.swap(arrangement.groups,index,next);drawerGroup=next;saveDrawerOrder();refresh()}}
+    6->AlertDialog.Builder(this).setTitle("Delete "+group.name+"?").setMessage("Its apps will return to Ungrouped. No apps will be uninstalled.").setNegativeButton("Cancel",null).setPositiveButton("Delete"){_,_->arrangement.groups.removeAt(index);drawerGroup=0;saveDrawerOrder();refresh()}.show()
+   }
+  }.setNegativeButton("Close",null).show()
+ }
  private fun renderDrawer() {
   val bar=row().apply{setPadding(dp(3),dp(6),dp(3),dp(12))}
   bar.addView(brandHeader("Applications","Your apps, your way"),LinearLayout.LayoutParams(0,-2,1f))
@@ -693,6 +791,8 @@ class HomeActivity : ComponentActivity() {
   val search=EditText(this).apply{hint="Search applications";setSingleLine();setTextColor(white);setHintTextColor(Color.rgb(169,184,201));background=shape(panel,16,line);setPadding(dp(14),dp(10),dp(14),dp(10));minHeight=dp(48)}
   root.addView(search)
   val tabs=row().apply{setPadding(0,dp(6),0,dp(6))};root.addView(tabs)
+  val orderControls=row();root.addView(orderControls)
+  val groupControls=col();root.addView(groupControls)
   val empty=text("",14f).apply{visibility=View.GONE;setPadding(dp(8),dp(20),dp(8),dp(20))}
   root.addView(empty)
   val grid=GridView(this).apply{numColumns=state.columns;verticalSpacing=dp(4);horizontalSpacing=dp(4);stretchMode=GridView.STRETCH_COLUMN_WIDTH}
@@ -713,11 +813,34 @@ class HomeActivity : ComponentActivity() {
    visible=when(drawerTab){
     1->filtered.filter{usage.getLong(it.component.packageName,0L)>0}.sortedWith(compareByDescending<App>{usage.getLong(it.component.packageName,0L)}.thenBy{it.label.lowercase()})
     2->filtered.filter{DrawerRules.isRecent(packageDates[it.component.packageName] ?: 0L,now)}.sortedWith(compareByDescending<App>{packageDates[it.component.packageName] ?: 0L}.thenBy{it.label.lowercase()})
-    else->filtered
+    else->when(drawerSort){
+     DrawerSort.ALPHABETICAL->filtered
+     DrawerSort.MOST_USED->{val counts=usage.all;filtered.sortedWith(compareByDescending<App>{(counts[it.component.packageName] as? Long) ?: 0L}.thenBy{it.label.lowercase()})}
+     DrawerSort.CUSTOM->{val keys=arrangement.keysFor(drawerGroup,apps.map{it.key});val byKey=filtered.associateBy{it.key};keys.mapNotNull{byKey[it]}}
+     DrawerSort.RANDOM->{randomOrder=DrawerArrangement.sessionOrder(randomOrder,apps.map{it.key});val byKey=filtered.associateBy{it.key};randomOrder.mapNotNull{byKey[it]}}
+    }
    }
-   empty.text=when(drawerTab){1->"Apps you open from FW Launcher appear here.";2->"No matching apps installed or updated in the past two weeks.";else->"No matching apps."}
+   empty.text=when(drawerTab){1->"Apps you open from FW Launcher appear here.";2->"No matching apps installed or updated in the past two weeks.";else->if(drawerSort==DrawerSort.CUSTOM&&q.isBlank())"No apps in this group. Choose Edit groups to add some." else "No matching apps."}
    empty.visibility=if(visible.isEmpty())View.VISIBLE else View.GONE
    if(previous!=visible){adapter.notifyDataSetChanged();grid.setSelection(0)}
+  }
+  fun showOrder(){
+   orderControls.removeAllViews();groupControls.removeAllViews()
+   orderControls.visibility=if(drawerTab==0)View.VISIBLE else View.GONE
+   groupControls.visibility=if(drawerTab==0&&drawerSort==DrawerSort.CUSTOM)View.VISIBLE else View.GONE
+   if(drawerTab!=0)return
+   addEqual(orderControls,button("Sort: "+drawerSort.title+"  ▾"){sortMenu{showOrder();populate()}})
+   if(drawerSort!=DrawerSort.CUSTOM)return
+   val chips=row()
+   val scroller=HorizontalScrollView(this).apply{isHorizontalScrollBarEnabled=false;addView(chips)}
+   groupControls.addView(scroller)
+   drawerGroup=drawerGroup.coerceIn(0,arrangement.groups.lastIndex)
+   arrangement.groups.forEachIndexed{i,g->
+    val chip=button(g.name){drawerGroup=i;saveDrawerOrder();showOrder();populate()}.apply{isSelected=i==drawerGroup;if(isSelected){setTextColor(blue);background=touchSurface(Color.rgb(21,57,92),14,blue)}}
+    chips.addView(chip,LinearLayout.LayoutParams(-2,-2).apply{marginEnd=dp(6)})
+    if(i==drawerGroup)scroller.post{scroller.smoothScrollTo(chip.left,0)}
+   }
+   groupControls.addView(button("Edit groups"){manageDrawerGroups{showOrder();populate()}})
   }
   fun showTabs(){
    tabs.removeAllViews()
@@ -725,14 +848,14 @@ class HomeActivity : ComponentActivity() {
    if(prefs.getBoolean("frequentTab",true))choices.add(1 to "Frequent")
    if(prefs.getBoolean("recentTab",true))choices.add(2 to "New & updated")
    if(choices.none{it.first==drawerTab})drawerTab=0
-   choices.forEach{(id,name)->addEqual(tabs,button(name){drawerTab=id;showTabs();populate()}.apply{textSize=12f;maxLines=2;isSelected=id==drawerTab;if(id==drawerTab){setTextColor(blue);background=touchSurface(Color.rgb(21,57,92),14,blue)}else{setTextColor(muted);background=touchSurface(Color.TRANSPARENT,14)}})}
+   choices.forEach{(id,name)->addEqual(tabs,button(name){drawerTab=id;showTabs();showOrder();populate()}.apply{textSize=12f;maxLines=2;isSelected=id==drawerTab;if(id==drawerTab){setTextColor(blue);background=touchSurface(Color.rgb(21,57,92),14,blue)}else{setTextColor(muted);background=touchSurface(Color.TRANSPARENT,14)}})}
   }
   search.addTextChangedListener(object:android.text.TextWatcher{
    override fun beforeTextChanged(s:CharSequence?,start:Int,count:Int,after:Int){}
    override fun onTextChanged(s:CharSequence?,start:Int,before:Int,count:Int){populate()}
    override fun afterTextChanged(s:android.text.Editable?){}
   })
-  showTabs();populate();drawerRefresh={val savedPosition=grid.firstVisiblePosition;populate();adapter.notifyDataSetChanged();if(grid.count>0)grid.setSelection(savedPosition.coerceIn(0,grid.count-1))};root.isFocusableInTouchMode=true;root.requestFocus()
+  showTabs();showOrder();populate();drawerRefresh={val savedPosition=grid.firstVisiblePosition;populate();adapter.notifyDataSetChanged();if(grid.count>0)grid.setSelection(savedPosition.coerceIn(0,grid.count-1))};root.isFocusableInTouchMode=true;root.requestFocus()
  }
  private fun settings() {
   val options=arrayOf("Set / change default home","Add home page","Grid columns: "+state.columns,"Layout lock: "+state.locked,"Add Android widget","Drawer tabs","Automatic update checks: "+prefs.getBoolean("autoCheck",true),"Check launcher releases"+(if(updateMessage.isNotEmpty()) " • last check available" else ""),"Android settings","Icon size","Clear frequent app history")
