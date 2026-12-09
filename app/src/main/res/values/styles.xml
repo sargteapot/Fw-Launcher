@@ -2,9 +2,17 @@
  <item name="android:windowShowWallpaper">true</item>
  <item name="android:windowBackground">@android:color/transparent</item>
  <item name="android:colorAccent">#80BAFF</item>
+ <item name="android:alertDialogTheme">@style/FwDialogTheme</item>
  <item name="android:statusBarColor">@android:color/transparent</item>
  <item name="android:navigationBarColor">@android:color/transparent</item>
  <item name="android:windowLightStatusBar">false</item>
  <item name="android:windowLightNavigationBar">false</item>
  <item name="android:windowActionModeOverlay">true</item>
- </style></resources>
+ </style>
+ <style name="FwDialogTheme" parent="android:style/Theme.Material.Dialog.Alert">
+ <item name="android:colorAccent">#80BAFF</item>
+ <item name="android:colorBackground">#172431</item>
+ <item name="android:textColorPrimary">#F3F5F8</item>
+ <item name="android:textColorSecondary">#A9B8C9</item>
+ </style>
+</resources>

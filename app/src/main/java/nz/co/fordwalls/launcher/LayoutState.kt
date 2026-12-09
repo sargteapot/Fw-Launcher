@@ -6,13 +6,16 @@ data class LayoutState(
  val dock: MutableList<String> = mutableListOf(),
  var columns: Int = 4,
  var page: Int = 0,
- var locked: Boolean = false
+ var locked: Boolean = false,
+ var homePage: Int = 0
 ) {
  fun normalize() {
   if (pages.isEmpty()) pages.add(mutableListOf())
   columns = columns.coerceIn(3, 7)
   page = page.coerceIn(0, pages.lastIndex)
+  homePage = homePage.coerceIn(0, pages.lastIndex)
  }
+ fun goHome(){normalize();page=homePage}
  fun next(delta: Int) { normalize(); page = (page + delta).mod(pages.size) }
  fun add(value: String, toDock: Boolean = false): Boolean {
   if (locked || value.isBlank()) return false

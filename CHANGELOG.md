@@ -8,3 +8,6 @@ Focused launcher scope; no dedicated Hub UI. Swipe home pages and open drawer; l
 
 ## 0.3.0-alpha
 Approved FW neon icon, Falcon Blue drawer and controls, swipe-only page navigation, direct drawer-to-home and dock icon placement with persistent blank slots, direct swapping and folder drop. Device testing pending.
+
+## 0.4.0-alpha
+Transparent workspace and dock, fixed slot measurements, no persistent home buttons, long-press FW home menu, wallpaper picker, selectable default home, widget management menu, validated layout migration and independent recovery copy. Device upgrade verification pending.

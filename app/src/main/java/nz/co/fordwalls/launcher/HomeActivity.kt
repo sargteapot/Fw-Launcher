@@ -48,6 +48,8 @@ class HomeActivity : ComponentActivity() {
  private val white = Color.rgb(243,245,248)
  private val prefs by lazy { getSharedPreferences("fw", MODE_PRIVATE) }
  private val store by lazy { AtomicFile(File(filesDir,"layout.json")) }
+ private val recoveryStore by lazy { AtomicFile(File(filesDir,"layout-recovery.json")) }
+ private var lastCommitted:ByteArray?=null
  private val launcher by lazy { requireNotNull(getSystemService(LauncherApps::class.java)) }
  private val manager by lazy { AppWidgetManager.getInstance(this) }
  private val host by lazy { AppWidgetHost(this, 1942) }
@@ -81,9 +83,10 @@ class HomeActivity : ComponentActivity() {
  override fun onCreate(savedInstanceState:Bundle?) {
   super.onCreate(savedInstanceState)
   onBackPressedDispatcher.addCallback(this,object:OnBackPressedCallback(true){
-   override fun handleOnBackPressed(){if(drawer){closeDrawer()}}
+   override fun handleOnBackPressed(){if(drawer){closeDrawer()}else if(state.page!=state.homePage){state.goHome();render()}}
   })
   restore()
+  state.goHome()
   pendingWidget=savedInstanceState?.getInt("pending",-1) ?: -1
   pendingPage=savedInstanceState?.getInt("pendingPage",0) ?: 0
   refreshApps(); render()
@@ -98,7 +101,7 @@ class HomeActivity : ComponentActivity() {
   super.onResume(); refreshApps(); if(!dragging) render()
   if(prefs.getBoolean("autoCheck",true) && System.currentTimeMillis()-prefs.getLong("lastCheck",0)>86400000L) checkUpdates(false)
  }
- override fun onNewIntent(intent:Intent) { super.onNewIntent(intent); drawer=false; render() }
+ override fun onNewIntent(intent:Intent) { super.onNewIntent(intent); drawer=false;state.goHome();render() }
  private fun openDrawer(){drawer=true;drawerTab=0;render()}
  private fun closeDrawer(){
   (getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(root.windowToken,0)
@@ -137,6 +140,10 @@ class HomeActivity : ComponentActivity() {
  private fun row()=LinearLayout(this).apply { orientation=LinearLayout.HORIZONTAL; gravity=Gravity.CENTER_VERTICAL }
  private fun col()=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL }
  private fun addEqual(parent:LinearLayout,v:View) { parent.addView(v,LinearLayout.LayoutParams(0,-2,1f).apply{setMargins(dp(3),dp(3),dp(3),dp(3))}) }
+ private fun slotHeight()=dp(maxOf(78,prefs.getInt("iconSize",45)+38))
+ private fun addSlot(parent:LinearLayout,v:View){
+  parent.addView(v,LinearLayout.LayoutParams(0,slotHeight(),1f).apply{setMargins(dp(3),dp(2),dp(3),dp(2))})
+ }
  private fun refreshApps() {
   apps=runCatching { launcher.getActivityList(null,Process.myUserHandle()).map {
    App(it.componentName.flattenToString(),it.label.toString(),it.componentName)
@@ -149,35 +156,53 @@ class HomeActivity : ComponentActivity() {
    }.getOrDefault(0L)
   }
  }
- private fun save() {
-  if(recoveryNeeded){toast("Layout recovery required; changes will not be saved");return}
-  val json=JSONObject().put("schema",1).put("columns",state.columns).put("page",state.page).put("locked",state.locked)
-   .put("pages",JSONArray(state.pages.map{JSONArray(it)})).put("dock",JSONArray(state.dock))
-   .put("folders",JSONObject(folders.mapValues{JSONArray(it.value)}))
-   .put("widgets",JSONArray(widgets.map{JSONArray(listOf(it.first,it.second))})).put("widgetHeights",JSONObject(widgetHeights.mapKeys{it.key.toString()}))
-  var stream:java.io.FileOutputStream?=null
-  try { val s=store.startWrite(); stream=s; s.write(json.toString().toByteArray()); store.finishWrite(s) }
-  catch(e:Exception){ stream?.let{store.failWrite(it)}; toast("Layout could not be saved") }
+ private fun snapshot()=LayoutSnapshot(state,folders,widgets,widgetHeights)
+ private fun applySnapshot(value:LayoutSnapshot){
+  state=value.state;folders.clear();folders.putAll(value.folders);widgets.clear();widgets.addAll(value.widgets)
+  widgetHeights.clear();widgetHeights.putAll(value.widgetHeights)
  }
- private fun restore() {
-  if(!store.baseFile.exists() && !File(filesDir,"layout.json.bak").exists()) return
-  try {
-   val j=JSONObject(String(store.readFully(),Charsets.UTF_8))
-   require(j.getInt("schema")==1)
-   fun strings(a:JSONArray)=MutableList(a.length()){a.getString(it)}
-   val p=j.getJSONArray("pages")
-   val restored=LayoutState(MutableList(p.length()){strings(p.getJSONArray(it))},strings(j.getJSONArray("dock")),j.getInt("columns"),j.optInt("page"),j.optBoolean("locked"))
-   restored.normalize()
-   val f=j.getJSONObject("folders"); val fs=linkedMapOf<String,MutableList<String>>()
-   f.keys().forEach{fs[it]=strings(f.getJSONArray(it))}
-   val w=j.getJSONArray("widgets"); val ws=MutableList(w.length()){ val a=w.getJSONArray(it); a.getInt(0) to a.getInt(1) }
-   state=restored; folders.putAll(fs); widgets.addAll(ws)
-   j.optJSONObject("widgetHeights")?.let { h -> h.keys().forEach { k -> k.toIntOrNull()?.let { id -> widgetHeights[id]=h.optInt(k,130).coerceIn(48,1000) } } }
-  } catch(e:Exception) {
-   // Preserve unreadable data, never silently overwrite the only recovery copy.
+ private fun writeVerified(file:AtomicFile,bytes:ByteArray){
+  val stream=file.startWrite()
+  try{stream.write(bytes);stream.fd.sync();file.finishWrite(stream)}
+  catch(e:Exception){file.failWrite(stream);throw e}
+  require(file.readFully().contentEquals(bytes)){"Layout write verification failed"}
+ }
+ private fun exists(file:AtomicFile)=file.baseFile.exists()||File(file.baseFile.path+".bak").exists()||File(file.baseFile.path+".new").exists()
+ private fun validBytes(file:AtomicFile):ByteArray?=runCatching{
+  val bytes=file.readFully();LayoutCodec.decode(bytes);bytes
+ }.getOrNull()
+ private fun save():Boolean {
+  if(recoveryNeeded){lastCommitted?.let{applySnapshot(LayoutCodec.decode(it))};toast("Layout recovery required; changes will not be saved");return false}
+  val bytes=runCatching{LayoutCodec.encode(snapshot()).also{LayoutCodec.decode(it)}}.getOrElse{
+   lastCommitted?.let{applySnapshot(LayoutCodec.decode(it))};toast("Invalid layout; changes were not saved");return false
+  }
+  try{writeVerified(store,bytes)}catch(e:Exception){
+   lastCommitted?.let{applySnapshot(LayoutCodec.decode(it))}
+   toast("Layout could not be saved; previous layout retained");return false
+  }
+  lastCommitted=bytes
+  if(runCatching{writeVerified(recoveryStore,bytes)}.isFailure)toast("Layout saved, but recovery copy could not be refreshed")
+  return true
+ }
+ private fun restore(){
+  val main=validBytes(store)
+  val recovery=if(main==null)validBytes(recoveryStore)else null
+  val bytes=main ?: recovery
+  if(bytes!=null){
+   applySnapshot(LayoutCodec.decode(bytes));lastCommitted=bytes
+   if(main==null){
+    runCatching{if(store.baseFile.exists())store.baseFile.copyTo(File(filesDir,"layout-unreadable-"+System.currentTimeMillis()+".json"))}
+    if(runCatching{writeVerified(store,bytes)}.isFailure)recoveryNeeded=true
+    toast(if(recoveryNeeded)"Layout recovered; storage needs attention" else "Saved home layout recovered")
+   }else if(validBytes(recoveryStore)?.contentEquals(bytes)!=true){
+    runCatching{writeVerified(recoveryStore,bytes)}
+   }
+   return
+  }
+  lastCommitted=LayoutCodec.encode(snapshot())
+  if(exists(store)||exists(recoveryStore)){
    recoveryNeeded=true
-   runCatching { File(filesDir,"layout-unreadable-"+System.currentTimeMillis()+".json").writeBytes(store.readFully()) }
-   toast("Layout recovery needed; original retained where possible")
+   toast("Saved layout cannot be read; original files retained")
   }
  }
  private fun toast(s:String)=Toast.makeText(this,s,Toast.LENGTH_SHORT).show()
@@ -324,7 +349,7 @@ class HomeActivity : ComponentActivity() {
  private fun slotView(key:String,index:Int,dock:Boolean):View{
   val v=if(key.isNotBlank())tile(key,dock=dock) else View(this).apply{
    minimumHeight=dp(78)
-   setOnLongClickListener{settings();true}
+   setOnLongClickListener{homeOptions();true}
    if(dragging)background=shape(Color.argb(28,128,186,255),12,line)
   }
   dropSlots.add(DropSlot(v,index,dock));return v
@@ -335,8 +360,8 @@ class HomeActivity : ComponentActivity() {
   for(base in 0 until count step columns){
    val r=row()
    for(i in base until base+columns){
-    if(i<count)addEqual(r,slotView(keys.getOrNull(i).orEmpty(),i,false))
-    else addEqual(r,View(this))
+    if(i<count)addSlot(r,slotView(keys.getOrNull(i).orEmpty(),i,false))
+    else addSlot(r,View(this).apply{setOnLongClickListener{homeOptions();true}})
    }
    out.addView(r)
   }
@@ -349,10 +374,11 @@ class HomeActivity : ComponentActivity() {
   if(first){
    root=col()
    root.setOnDragListener{_,event->handleDrag(event)}
+   root.setOnLongClickListener{if(!drawer)homeOptions();true}
    setContentView(root)
   }
   root.removeAllViews()
-  root.setBackgroundColor(if(drawer) navy else Color.TRANSPARENT)
+  root.background=if(drawer)shape(Color.argb(249,16,25,35),0) else null
   root.setOnApplyWindowInsetsListener{v,i->
    if(Build.VERSION.SDK_INT >= 30) {
     val insets=i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.displayCutout() or WindowInsets.Type.ime())
@@ -361,14 +387,9 @@ class HomeActivity : ComponentActivity() {
   }
   root.requestApplyInsets()
   if(drawer){renderDrawer();return}
-  val bar=row()
-  addEqual(bar,button("Settings"){settings()})
-  addEqual(bar,button("Apps ↑"){openDrawer()})
-  root.addView(bar)
-  val content=col()
-  val scroll=ScrollView(this).apply{isFillViewport=true;addView(content)}
+  val content=col().apply{background=null;setOnLongClickListener{homeOptions();true}}
+  val scroll=ScrollView(this).apply{background=null;isFillViewport=true;isVerticalScrollBarEnabled=false;overScrollMode=View.OVER_SCROLL_NEVER;addView(content)}
   root.addView(scroll,LinearLayout.LayoutParams(-1,0,1f));homeScroll=scroll
-  content.setOnLongClickListener{if(!state.locked)settings();true}
   content.addView(grid(state.pages[state.page],state.columns))
   widgets.filter{it.first==state.page}.forEach{(_,id)->
    val info=manager.getAppWidgetInfo(id)
@@ -387,24 +408,59 @@ class HomeActivity : ComponentActivity() {
      }
     }
    }
-   if(!state.locked){
-    val controls=row()
-    if(info!=null && info.resizeMode and android.appwidget.AppWidgetProviderInfo.RESIZE_VERTICAL !=0){
-     addEqual(controls,button("Resize widget"){
-      val initial=maxOf(48,(info.minHeight/resources.displayMetrics.density).toInt())
-      val minH=if(info.minResizeHeight>0)(info.minResizeHeight/resources.displayMetrics.density).toInt().coerceAtLeast(48) else initial
-      val choices=listOf(minH,120,180,240,320,480,640).filter{it>=minH}.distinct().sorted()
-      AlertDialog.Builder(this).setTitle("Widget height").setItems(choices.map{""+it+" dp"}.toTypedArray()){_,i->widgetHeights[id]=choices[i];save();render()}.show()
-     })
-    }
-    addEqual(controls,button("Remove widget"){widgets.removeAll{it.second==id};widgetHeights.remove(id);save();runCatching{host.deleteAppWidgetId(id)};render()})
-    content.addView(controls)
-   }
   }
-  val d=row().apply{background=shape(Color.argb(210,23,36,49),20,line)}
+  val d=row().apply{background=null;setOnLongClickListener{homeOptions();true}}
   val dockSlots=maxOf(4,state.dock.size).coerceAtMost(7)
-  for(i in 0 until dockSlots)addEqual(d,slotView(state.dock.getOrNull(i).orEmpty(),i,true))
-  root.addView(d)
+  for(i in 0 until dockSlots)addSlot(d,slotView(state.dock.getOrNull(i).orEmpty(),i,true))
+  root.addView(d,LinearLayout.LayoutParams(-1,slotHeight()+dp(4)))
+ }
+ private fun homeOptions(){
+  if(drawer||dragging)return
+  val choices=arrayOf("Widgets","Wallpaper","Set this page as Home"+(if(state.page==state.homePage)"  ✓" else ""),"Add home page","Add apps","Manage widgets","Launcher settings")
+  AlertDialog.Builder(this).setTitle("FW Launcher  •  Home").setItems(choices){_,i->
+   when(i){
+    0->pickWidget()
+    1->changeWallpaper()
+    2->{if(state.locked){toast("Unlock the layout first");return@setItems};state.homePage=state.page;if(save())toast("This page is now your main home screen");render()}
+    3->addPage()
+    4->openDrawer()
+    5->manageWidgets()
+    6->settings()
+   }
+  }.setNegativeButton("Close",null).show()
+ }
+ private fun addPage(){
+  if(state.locked){toast("Unlock the layout first");return}
+  if(state.pages.size>=12){toast("Maximum home pages reached");return}
+  state.pages.add(mutableListOf());state.page=state.pages.lastIndex;save();render()
+ }
+ private fun changeWallpaper(){
+  runCatching{startActivity(Intent(Intent.ACTION_SET_WALLPAPER))}.onFailure{
+   runCatching{startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("image/*").addCategory(Intent.CATEGORY_OPENABLE),54)}.onFailure{toast("No wallpaper picker available")}
+  }
+ }
+ private fun manageWidgets(){
+  if(state.locked){toast("Unlock the layout first");return}
+  val ids=widgets.filter{it.first==state.page}.map{it.second}
+  if(ids.isEmpty()){toast("No widgets on this page");return}
+  val names=ids.map{id->manager.getAppWidgetInfo(id)?.loadLabel(packageManager) ?: "Unavailable widget"}
+  AlertDialog.Builder(this).setTitle("Manage widgets").setItems(names.toTypedArray()){_,i->
+   val id=ids[i];val info=manager.getAppWidgetInfo(id)
+   val resizable=info!=null && info.resizeMode and android.appwidget.AppWidgetProviderInfo.RESIZE_VERTICAL!=0
+   val options=if(resizable)arrayOf("Resize","Remove")else arrayOf("Remove")
+   AlertDialog.Builder(this).setTitle(names[i]).setItems(options){_,choice->
+    if(resizable&&choice==0&&info!=null){
+     val initial=maxOf(48,(info.minHeight/resources.displayMetrics.density).toInt())
+     val minH=if(info.minResizeHeight>0)(info.minResizeHeight/resources.displayMetrics.density).toInt().coerceAtLeast(48) else initial
+     val sizes=listOf(minH,120,180,240,320,480,640).filter{it>=minH}.distinct().sorted()
+     AlertDialog.Builder(this).setTitle("Widget height").setItems(sizes.map{it.toString()+" dp"}.toTypedArray()){_,p->widgetHeights[id]=sizes[p];save();render()}.show()
+    }else{
+     widgets.removeAll{it.second==id};widgetHeights.remove(id)
+     if(save())runCatching{host.deleteAppWidgetId(id)}
+     render()
+    }
+   }.setNegativeButton("Cancel",null).show()
+  }.setNegativeButton("Close",null).show()
  }
  private fun renderDrawer() {
   val bar=row();addEqual(bar,button("Home"){closeDrawer()});addEqual(bar,text("FW Launcher",20f).apply{setTextColor(blue);typeface=Typeface.DEFAULT_BOLD});root.addView(bar)
@@ -456,7 +512,7 @@ class HomeActivity : ComponentActivity() {
   AlertDialog.Builder(this).setTitle("FW Launcher • Alpha").setItems(options){_,i->
    when(i){
     0->{val rm=requireNotNull(getSystemService(RoleManager::class.java));if(!rm.isRoleHeld(RoleManager.ROLE_HOME))startActivityForResult(rm.createRequestRoleIntent(RoleManager.ROLE_HOME),51) else startActivity(Intent(Settings.ACTION_HOME_SETTINGS))}
-    1->{if(!state.locked && state.pages.size<12){state.pages.add(mutableListOf());state.page=state.pages.lastIndex;save();render()}}
+    1->addPage()
     2->{if(!state.locked)AlertDialog.Builder(this).setTitle("Grid columns").setItems((3..7).map{it.toString()}.toTypedArray()){_,p->state.columns=p+3;save();render()}.show()}
     3->{state.locked=!state.locked;save();render()}
     4->pickWidget()
@@ -491,11 +547,15 @@ class HomeActivity : ComponentActivity() {
   else finishWidget()
  }
  private fun cancelWidget(){if(pendingWidget!=-1)runCatching{host.deleteAppWidgetId(pendingWidget)};pendingWidget=-1;toast("Widget not added")}
- private fun finishWidget(){if(pendingWidget!=-1){widgets.add(pendingPage.coerceIn(0,state.pages.lastIndex) to pendingWidget);pendingWidget=-1;save();render()}}
+ private fun finishWidget(){if(pendingWidget!=-1){val id=pendingWidget;widgets.add(pendingPage.coerceIn(0,state.pages.lastIndex) to id);pendingWidget=-1;if(!save())runCatching{host.deleteAppWidgetId(id)};render()}}
  @Deprecated("Framework activity results for widget hosts")
  override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
   super.onActivityResult(requestCode,resultCode,data)
-  when(requestCode){52->if(resultCode==RESULT_OK)configureWidget()else cancelWidget();53->if(resultCode==RESULT_OK)finishWidget()else cancelWidget()}
+  when(requestCode){52->if(resultCode==RESULT_OK)configureWidget()else cancelWidget();53->if(resultCode==RESULT_OK)finishWidget()else cancelWidget()
+   54->if(resultCode==RESULT_OK)data?.data?.let{uri->
+    runCatching{val intent=android.app.WallpaperManager.getInstance(this).getCropAndSetWallpaperIntent(uri);intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(intent)}.onFailure{toast("Could not open wallpaper editor")}
+   }
+  }
  }
  private fun checkUpdates(manual:Boolean){
   if(checking){if(manual)toast("Already checking");return}
