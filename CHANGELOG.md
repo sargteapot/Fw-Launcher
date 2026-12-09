@@ -2,3 +2,6 @@
 
 ## 0.1.0-alpha (development)
 Initial native launcher foundation, fixed-grid pages, search, dock, simple folders, widget hosting prototype, layout persistence, update metadata check and CI. No production release.
+
+## 0.2.0-alpha (development)
+Focused launcher scope; no dedicated Hub UI. Swipe home pages and open drawer; local frequent and new/updated tabs, optional toggles; basic icon size and drag-to-swap/folder flow, widget vertical sizing and touch protection; AndroidX back navigation. Pending CI and device testing.
