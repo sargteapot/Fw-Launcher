@@ -10,6 +10,12 @@ class WidgetRefreshPolicyTest {
   assertFalse(WidgetRefreshPolicy.shouldRetry(true,false,3,3))
   assertFalse(WidgetRefreshPolicy.shouldRetry(true,true,3,4))
  }
+ @Test fun reconnectOnlyWhenVisibleAndNotEditingOrClosing(){
+  assertTrue(WidgetRefreshPolicy.shouldReconnect(true,false,false))
+  assertFalse(WidgetRefreshPolicy.shouldReconnect(false,false,false))
+  assertFalse(WidgetRefreshPolicy.shouldReconnect(true,true,false))
+  assertFalse(WidgetRefreshPolicy.shouldReconnect(true,false,true))
+ }
  @Test fun radiusFitsSmallWidgets(){
   assertEquals(16f,WidgetRefreshPolicy.cornerRadius(16f,100,80),0f)
   assertEquals(5f,WidgetRefreshPolicy.cornerRadius(16f,10,100),0f)

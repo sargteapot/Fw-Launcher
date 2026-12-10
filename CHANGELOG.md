@@ -67,3 +67,6 @@ Native widget resize refresh: exact measured-size cache, deferred post-layout re
 
 ## 0.22.0-alpha (candidate)
 Snap widget placement, moves and resizing to measured home-grid cells; preserve provider limits and native widget bindings. Apply committed size to the attached host and clip the entire native widget with optional rounded corners. Grid regression tests; device refresh and visual QA pending.
+
+## 0.23.0-alpha (candidate)
+One bounded native host reconnect after committed widget resize; rounded clipping of the visible provider surface and thin Falcon Blue accent frame. Optional styling, existing grid and widget IDs retained. Device validation pending.

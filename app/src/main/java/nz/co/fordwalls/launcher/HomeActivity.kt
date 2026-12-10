@@ -130,6 +130,7 @@ class HomeActivity : ComponentActivity() {
  private val widgetViews=mutableMapOf<Int,AppWidgetHostView>()
  private val widgetSizes=mutableMapOf<Int,Pair<Int,Int>>() // measured pixels
  private val widgetRefreshes=mutableMapOf<Int,Runnable>()
+ private var widgetReconnect:Runnable?=null
  private val widgetHeights=mutableMapOf<Int,Int>()
  private val widgetWidths=mutableMapOf<Int,Int>()
  private val widgetPositions=mutableMapOf<Int,WidgetPosition>()
@@ -199,10 +200,10 @@ class HomeActivity : ComponentActivity() {
   if(!registered)registered=runCatching{launcher.registerCallback(appCallback,mainHandler);true}.getOrDefault(false)
   if(appListDirty)refreshApps()
  }
- override fun onStop(){cancelWidgetRefreshes();if(widgetListening){runCatching{host.stopListening()}.onFailure{android.util.Log.w("FWWidget","stopListening failed",it)};widgetListening=false};super.onStop()}
+ override fun onStop(){cancelWidgetReconnect();cancelWidgetRefreshes();if(widgetListening){runCatching{host.stopListening()}.onFailure{android.util.Log.w("FWWidget","stopListening failed",it)};widgetListening=false};super.onStop()}
  override fun onPause(){fingerDown=false;cancelWidgetHold();endWidgetEditing();if(dragging)finishDrag(false);super.onPause()}
  override fun onDestroy(){
-  cancelWidgetRefreshes()
+  cancelWidgetReconnect();cancelWidgetRefreshes()
   mainHandler.removeCallbacks(edgeHold);mainHandler.removeCallbacks(widgetHold);mainHandler.removeCallbacks(folderHold);hideTrash()
   if(registered)runCatching{launcher.unregisterCallback(appCallback)}
   appWorker.shutdownNow();iconWorker.shutdownNow();iconWaiters.clear();iconCache.evictAll();super.onDestroy()
@@ -1214,9 +1215,9 @@ class HomeActivity : ComponentActivity() {
    widgetPositions[g.id]=WidgetPlacement.position(g.current,canvas.width,canvas.height)
    widgetWidths[g.id]=widgetDp(g.current.width).coerceIn(48,1000)
    widgetHeights[g.id]=widgetDp(g.current.height).coerceIn(48,1000)
-   if(save()&&!refreshAfterDrag){
-    // Keep the native host attached across a resize so provider updates and onLayout
-    // reach the same view without waiting for an activity restart.
+   val saved=save()
+   if(saved&&!refreshAfterDrag){
+    // Keep the native host attached and report its actual measured size.
     widgetRects[g.id]=g.current
     widgetViews[g.id]?.apply{
      layoutParams=FrameLayout.LayoutParams(g.current.width,g.current.height).apply{leftMargin=g.current.x;topMargin=g.current.y}
@@ -1224,8 +1225,32 @@ class HomeActivity : ComponentActivity() {
     }
     syncWidgetOutline()
    }else render()
+   if(saved&&(g.original.width!=g.current.width||g.original.height!=g.current.height))scheduleWidgetReconnect(g.id)
   }else if(refreshAfterDrag)render() else syncWidgetOutline()
   refreshAfterDrag=false
+ }
+ private fun cancelWidgetReconnect(){
+  widgetReconnect?.let{mainHandler.removeCallbacks(it)};widgetReconnect=null
+ }
+ /** One bounded native lifecycle refresh after an explicit resize. Never rebind or poll. */
+ private fun scheduleWidgetReconnect(id:Int){
+  cancelWidgetReconnect()
+  val callback=Runnable{
+   widgetReconnect=null
+   val view=widgetViews[id] ?: return@Runnable
+   if(!WidgetRefreshPolicy.shouldReconnect(visibleWidget(view),widgetGesture!=null||dragging,isFinishing||isDestroyed))return@Runnable
+   reportWidgetSize(view)
+   // Samsung provider may deliver its responsive layout only on host resubscription.
+   // Do not clear the size cache or schedule another reconnect from this callback.
+   cancelWidgetRefresh(id)
+   runCatching{host.stopListening()}.onSuccess{
+    widgetListening=false
+    runCatching{host.startListening();widgetListening=true;widgetHostErrors.remove(id)}
+     .onFailure{error->widgetHostErrors[id]="Widget reconnect failed";android.util.Log.w("FWWidget","Resize reconnect failed",error)}
+   }.onFailure{error->android.util.Log.w("FWWidget","Resize disconnect failed",error)}
+   view.requestLayout();view.invalidate()
+  }
+  widgetReconnect=callback;mainHandler.postDelayed(callback,650L)
  }
  private fun startWidgetListening(){
   if(widgetListening)return
@@ -1598,7 +1623,7 @@ class HomeActivity : ComponentActivity() {
    }
    toggle("lock","Lock layout","Prevent accidental changes to icons and widgets",state.locked){value->state.locked=value;val ok=save();render();ok}
    entry("widgets","Add widget","Choose a native Android widget"){pickWidget()}
-   toggle("widgets","Rounded widget corners","Subtle clipping; disable for original provider shape",prefs.getBoolean("roundedWidgets",true)){value->
+   toggle("widgets","FW widget styling","Rounded corners and Falcon Blue frame; disable for original appearance",prefs.getBoolean("roundedWidgets",true)){value->
     val ok=preference("roundedWidgets",value);if(ok)widgetViews.values.forEach{(it as? FwWidgetView)?.setRoundedCorners(value)};ok
    }
    body.addView(sectionLabel("APP DRAWER"))

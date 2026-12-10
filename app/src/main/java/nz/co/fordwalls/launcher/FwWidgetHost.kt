@@ -7,6 +7,7 @@ import android.content.Context
 import android.graphics.Color
 import android.graphics.Canvas
 import android.graphics.Path
+import android.graphics.Paint
 import android.graphics.RectF
 import android.view.Gravity
 import android.view.View
@@ -22,21 +23,39 @@ class FwWidgetView(context:Context):AppWidgetHostView(context){
   private set
  private var rounded=true
  private val clipPath=Path()
- private fun rebuildClip(){
-  val radius=WidgetRefreshPolicy.cornerRadius(20f*resources.displayMetrics.density,width,height)
-  clipPath.reset()
-  clipPath.addRoundRect(RectF(0f,0f,width.toFloat(),height.toFloat()),radius,radius,Path.Direction.CW)
+ private val surface=RectF()
+ private val nextSurface=RectF()
+ private val frame=Paint(Paint.ANTI_ALIAS_FLAG).apply{
+  style=Paint.Style.STROKE;color=Color.argb(190,128,186,255)
  }
- override fun onSizeChanged(w:Int,h:Int,oldw:Int,oldh:Int){
-  super.onSizeChanged(w,h,oldw,oldh);rebuildClip()
+ private var radius=0f
+ private fun updateSurface():Boolean{
+  // AppWidgetHostView supplies framework padding; the visible RemoteViews root
+  // may be inset from the host. Style that root, not the invisible outer bounds.
+  val child=getChildAt(0)
+  if(child==null||child.width<=0||child.height<=0)return false
+  nextSurface.set(maxOf(0,child.left).toFloat(),maxOf(0,child.top).toFloat(),
+   minOf(width,child.right).toFloat(),minOf(height,child.bottom).toFloat())
+  if(nextSurface.isEmpty)return false
+  if(surface!=nextSurface){
+   surface.set(nextSurface)
+   radius=WidgetRefreshPolicy.cornerRadius(18f*resources.displayMetrics.density,surface.width().toInt(),surface.height().toInt())
+   clipPath.reset();clipPath.addRoundRect(surface,radius,radius,Path.Direction.CW)
+  }
+  return true
  }
  fun setRoundedCorners(enabled:Boolean){
-  rounded=enabled;rebuildClip();invalidate()
+  rounded=enabled;surface.setEmpty();invalidate()
  }
- override fun draw(canvas:Canvas){
-  if(!rounded||width<=0||height<=0){super.draw(canvas);return}
+ override fun dispatchDraw(canvas:Canvas){
+  if(!rounded||!updateSurface()){super.dispatchDraw(canvas);return}
   val saved=canvas.save()
-  try{canvas.clipPath(clipPath);super.draw(canvas)}finally{canvas.restoreToCount(saved)}
+  try{canvas.clipPath(clipPath);super.dispatchDraw(canvas)}finally{canvas.restoreToCount(saved)}
+  // Inset the thin accent so the entire stroke stays inside the widget bounds.
+  val stroke=1.5f*resources.displayMetrics.density
+  frame.strokeWidth=stroke
+  nextSurface.set(surface);nextSurface.inset(stroke/2f,stroke/2f)
+  if(!nextSurface.isEmpty)canvas.drawRoundRect(nextSurface,(radius-stroke/2f).coerceAtLeast(0f),(radius-stroke/2f).coerceAtLeast(0f),frame)
  }
  var status:String="Waiting for widget content"
   private set
