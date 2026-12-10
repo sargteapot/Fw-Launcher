@@ -45,4 +45,28 @@ class LayoutHousekeepingTest {
   s.state.locked=true
   assertFalse(LayoutHousekeeping.moveMember(s,"f","c",0));assertFalse(LayoutHousekeeping.movePage(s,0,1));assertFalse(LayoutHousekeeping.deleteEmptyPage(s,1))
  }
+ @Test fun dragMemberToExactSlotAndKeepOtherMembers(){
+  val s=sample()
+  assertTrue(LayoutHousekeeping.dropMember(s,"f","b",s.state.pages[1],3,36,false))
+  assertEquals(listOf("","","","b"),s.state.pages[1])
+  assertEquals(listOf("c"),s.folders["f"])
+  assertTrue(LayoutHousekeeping.dropMember(s,"f","c",s.state.dock,2,7,false))
+  assertEquals(listOf("","","c"),s.state.dock)
+  assertFalse("f" in s.folders)
+ }
+ @Test fun invalidFolderDropPreservesMembersAndDestination(){
+  val s=sample()
+  val before=LayoutCodec.encode(s)
+  assertFalse(LayoutHousekeeping.dropMember(s,"f","b",s.state.pages[0],0,36,false))
+  assertFalse(LayoutHousekeeping.dropMember(s,"f","b",s.state.pages[2],0,36,true))
+  assertFalse(LayoutHousekeeping.dropMember(s,"f","b",s.state.dock,7,7,false))
+  assertArrayEquals(before,LayoutCodec.encode(s))
+ }
+ @Test fun deliberateGroupingMovesMemberOnlyAfterSuccess(){
+  val s=sample()
+  assertTrue(LayoutHousekeeping.dropMember(s,"f","b",s.state.pages[0],0,36,true))
+  val target=s.state.pages[0][0].removePrefix("folder:")
+  assertEquals(listOf("a","b"),s.folders[target])
+  assertEquals(listOf("c"),s.folders["f"])
+ }
 }

@@ -44,11 +44,30 @@ object LayoutHousekeeping {
    else if(slots.size<36)slots.add(key)
    else return false
   }
-  members.removeAll{it==key}
+  return removeMember(s,name,key)
+ }
+ fun removeMember(s:LayoutSnapshot,name:String,key:String):Boolean{
+  if(s.state.locked)return false
+  val members=s.folders[name] ?: return false
+  if(!members.removeAll{it==key})return false
+  val state=s.state
   if(members.isEmpty()){
    s.folders.remove(name)
    (state.pages+listOf(state.dock)).forEach{row->for(i in row.indices)if(row[i]=="folder:"+name)row[i]=""}
   }
   return true
+ }
+ /** A folder drag commits only into an empty slot or explicitly armed group. */
+ fun dropMember(s:LayoutSnapshot,name:String,key:String,dest:MutableList<String>,index:Int,capacity:Int,group:Boolean):Boolean{
+  if(s.state.locked||index !in 0 until capacity||key.isBlank()||key.startsWith("folder:")||key !in s.folders[name].orEmpty()||key in dest)return false
+  val target=dest.getOrNull(index).orEmpty()
+  if(target=="folder:"+name)return false
+  if(target.isNotBlank()){
+   if(!group||!FolderDrop.merge(key,target,dest,index,null,-1,s.folders))return false
+  }else{
+   while(dest.size<=index)dest.add("")
+   dest[index]=key
+  }
+  return removeMember(s,name,key)
  }
 }

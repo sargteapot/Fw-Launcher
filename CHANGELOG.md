@@ -73,3 +73,6 @@ One bounded native host reconnect after committed widget resize; rounded clippin
 
 ## 0.24.0-alpha (candidate)
 Per-widget Falcon Blue border switches, independent of rounded clipping, persisted with the layout. Existing global styling switch retained. No widget refresh or binding changes.
+
+## 0.25.0-alpha (candidate)
+Closed folders preview first four member icons, compact anchored expanding folder grid, direct member drag to home/dock, and folder settings on long press. Safe member-drop regression tests. Device QA pending.

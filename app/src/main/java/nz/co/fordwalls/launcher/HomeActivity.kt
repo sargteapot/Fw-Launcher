@@ -100,6 +100,7 @@ class HomeActivity : ComponentActivity() {
  private var fingerX=0f
  private var fingerY=0f
  private var dragItem:DragItem?=null
+ private var openFolderLayer:FrameLayout?=null
  private var dragShadow:ImageView?=null
  private var dragStartX=0f
  private var dragStartY=0f
@@ -183,7 +184,7 @@ class HomeActivity : ComponentActivity() {
  override fun onCreate(savedInstanceState:Bundle?) {
   super.onCreate(savedInstanceState)
   onBackPressedDispatcher.addCallback(this,object:OnBackPressedCallback(true){
-   override fun handleOnBackPressed(){if(selectedWidget!=null){endWidgetEditing();return};if(drawer){closeDrawer()}else if(state.page!=state.homePage){state.goHome();render()}}
+   override fun handleOnBackPressed(){if(openFolderLayer!=null){closeFolder();return};if(selectedWidget!=null){endWidgetEditing();return};if(drawer){closeDrawer()}else if(state.page!=state.homePage){state.goHome();render()}}
   })
   restore()
   restoreDrawerOrder()
@@ -202,7 +203,7 @@ class HomeActivity : ComponentActivity() {
   if(appListDirty)refreshApps()
  }
  override fun onStop(){cancelWidgetReconnect();cancelWidgetRefreshes();if(widgetListening){runCatching{host.stopListening()}.onFailure{android.util.Log.w("FWWidget","stopListening failed",it)};widgetListening=false};super.onStop()}
- override fun onPause(){fingerDown=false;cancelWidgetHold();endWidgetEditing();if(dragging)finishDrag(false);super.onPause()}
+ override fun onPause(){closeFolder();fingerDown=false;cancelWidgetHold();endWidgetEditing();if(dragging)finishDrag(false);super.onPause()}
  override fun onDestroy(){
   cancelWidgetReconnect();cancelWidgetRefreshes()
   mainHandler.removeCallbacks(edgeHold);mainHandler.removeCallbacks(widgetHold);mainHandler.removeCallbacks(folderHold);hideTrash()
@@ -214,7 +215,7 @@ class HomeActivity : ComponentActivity() {
   if(drawer&&drawerTab==1)drawerRefresh?.invoke()
   if(prefs.getBoolean("autoCheck",true) && System.currentTimeMillis()-prefs.getLong("lastCheck",0)>86400000L) checkUpdates(false)
  }
- override fun onNewIntent(intent:Intent) { super.onNewIntent(intent);endWidgetEditing();if(dragging)finishDrag(false);val changed=drawer||state.page!=state.homePage;drawer=false;state.goHome();if(changed)render() }
+ override fun onNewIntent(intent:Intent) { super.onNewIntent(intent);closeFolder();endWidgetEditing();if(dragging)finishDrag(false);val changed=drawer||state.page!=state.homePage;drawer=false;state.goHome();if(changed)render() }
  private fun openDrawer(){endWidgetEditing();drawer=true;drawerTab=0;randomOrder=apps.map{it.key}.shuffled();render()}
  private fun drawerSwipeStartsAtTop(event:MotionEvent):Boolean{
   val grid=drawerGrid ?: return false
@@ -230,6 +231,11 @@ class HomeActivity : ComponentActivity() {
  override fun dispatchTouchEvent(event:MotionEvent):Boolean {
   fingerX=event.rawX;fingerY=event.rawY
   if(event.actionMasked==MotionEvent.ACTION_DOWN)fingerDown=true
+  if(openFolderLayer!=null&&!dragging){
+   gestureAllowed=false;drawerDismissAllowed=false
+   if(event.actionMasked==MotionEvent.ACTION_UP||event.actionMasked==MotionEvent.ACTION_CANCEL||event.actionMasked==MotionEvent.ACTION_POINTER_DOWN)fingerDown=false
+   return super.dispatchTouchEvent(event)
+  }
   if(!dragging&&handleWidgetTouch(event))return true
   if(dragging){
    if(cancelChild){cancelChild=false;val cancel=MotionEvent.obtain(event);cancel.action=MotionEvent.ACTION_CANCEL;super.dispatchTouchEvent(cancel);cancel.recycle()}
@@ -510,35 +516,79 @@ class HomeActivity : ComponentActivity() {
   val c=ComponentName.unflattenFromString(key) ?: return
   runCatching { launcher.startMainActivity(c,Process.myUserHandle(),null,null) }.onSuccess{val p=c.packageName;usage.edit().putLong(p,(usage.getLong(p,0L)+1).coerceAtMost(1000000000L)).apply()}.onFailure{toast("Application unavailable")}
  }
- private fun openFolder(name:String){
-  val list=folders[name] ?: return
-  sheet(name,"${list.size} applications"){body,dialog->
-   if(!state.locked){
-    body.addView(actionRow("folder","Rename folder","Choose a name for this group"){dialog.dismiss();renameFolder(name)})
-    body.addView(gap(6))
-    body.addView(actionRow("apps","Move app out","Place a member on the current home page"){
-     dialog.dismiss()
-     sheet("Move app out",name){members,chooser->
-      for(key in folders[name].orEmpty().toList()){
-       members.addView(actionRow("apps",label(key),"Move to current page"){
-        if(LayoutHousekeeping.moveMember(snapshot(),name,key,state.page)){
-         val ok=save();render();chooser.dismiss();if(ok)toast("App moved to home screen")
-        }else toast("No room on this page or layout is locked")
-       })
-      }
+ private fun closeFolder(){
+  openFolderLayer?.let{(it.parent as? ViewGroup)?.removeView(it)}
+  openFolderLayer=null
+ }
+ private fun openFolder(name:String,anchor:View?=null){
+  val members=folders[name]?.toList() ?: return
+  if(!::root.isInitialized||root.width<=0||root.height<=0)return
+  val content=findViewById<FrameLayout>(android.R.id.content) ?: return
+  closeFolder();endWidgetEditing()
+  val layer=FrameLayout(this).apply{setBackgroundColor(Color.argb(85,0,0,0));isClickable=true;setOnClickListener{closeFolder()}}
+  val card=col().apply{background=shape(Color.rgb(225,16,25,35),24,line);setPadding(dp(12),dp(12),dp(12),dp(12));isClickable=true;elevation=dp(8).toFloat()}
+  val title=heading(name,18f).apply{gravity=Gravity.CENTER;maxLines=1;ellipsize=TextUtils.TruncateAt.END}
+  card.addView(title,LinearLayout.LayoutParams(-1,dp(36)))
+  val scroll=ScrollView(this).apply{isFillViewport=false;isVerticalScrollBarEnabled=false;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS}
+  val grid=col()
+  val columns=minOf(4,maxOf(2,state.columns))
+  for(group in members.chunked(columns)){
+   val row=row()
+   for(key in group){
+    val member=tile(key)
+    member.setOnClickListener{closeFolder();launch(key)}
+    member.setOnLongClickListener{
+     if(!state.locked&&fingerDown)startIconDrag(member,DragItem(key,false,false,state.page,name))
+     else if(!state.locked){closeFolder();folderSettings(name,false)}
+     true
+    }
+    addSlot(row,member)
+   }
+   repeat(columns-group.size){addSlot(row,View(this))}
+   grid.addView(row,LinearLayout.LayoutParams(-1,-2))
+  }
+  scroll.addView(grid,FrameLayout.LayoutParams(-1,-2))
+  val maxGrid=(root.height-root.paddingTop-root.paddingBottom-dp(100)).coerceAtLeast(slotHeight()+dp(4))
+  val desiredGrid=((members.size+columns-1)/columns).coerceAtLeast(1)*(slotHeight()+dp(4))
+  card.addView(scroll,LinearLayout.LayoutParams(-1,minOf(desiredGrid,maxGrid,dp(420))))
+  val width=minOf(dp(340),(root.width-root.paddingLeft-root.paddingRight).coerceAtLeast(1))
+  val origin=IntArray(2);root.getLocationOnScreen(origin)
+  val contentOrigin=IntArray(2);content.getLocationOnScreen(contentOrigin)
+  val anchorOrigin=IntArray(2);anchor?.getLocationOnScreen(anchorOrigin)
+  val centerX=if(anchor!=null)anchorOrigin[0]-origin[0]+anchor.width/2 else root.width/2
+  val centerY=if(anchor!=null)anchorOrigin[1]-origin[1]+anchor.height/2 else root.height/2
+  val height=dp(60)+minOf(desiredGrid,maxGrid,dp(420))
+  val left=(centerX-width/2).coerceIn(root.paddingLeft,maxOf(root.paddingLeft,root.width-root.paddingRight-width))
+  val top=(centerY-height/2).coerceIn(root.paddingTop,maxOf(root.paddingTop,root.height-root.paddingBottom-height))
+  layer.addView(card,FrameLayout.LayoutParams(width,-2).apply{leftMargin=left+origin[0]-contentOrigin[0];topMargin=top+origin[1]-contentOrigin[1]})
+  content.addView(layer,FrameLayout.LayoutParams(-1,-1));openFolderLayer=layer
+  card.pivotX=(centerX-left).toFloat();card.pivotY=(centerY-top).toFloat()
+  card.scaleX=.72f;card.scaleY=.72f;card.alpha=.65f
+  card.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(150L).start()
+ }
+ private fun folderSettings(name:String,dock:Boolean){
+  if(state.locked||name !in folders)return
+  sheet(name,"Folder settings"){body,dialog->
+   body.addView(actionRow("folder","Rename folder","Choose a name"){dialog.dismiss();renameFolder(name)})
+   body.addView(gap(7))
+   body.addView(actionRow("apps","Move app out","Choose a member or drag it from the open folder"){
+    dialog.dismiss()
+    sheet("Move app out",name){members,chooser->
+     for(key in folders[name].orEmpty().toList()){
+      members.addView(actionRow("apps",label(key),"Move to current page"){
+       if(LayoutHousekeeping.moveMember(snapshot(),name,key,state.page)){
+        val ok=save();render();chooser.dismiss();if(ok)toast("App moved to home screen")
+       }else toast("No room on this page or layout is locked")
+      })
      }
-    })
-    body.addView(gap(8))
-   }
-   for(key in list.toList()){
-    val r=row().apply{background=touchSurface(panel,14,line);minimumHeight=dp(54);setPadding(dp(12),dp(8),dp(12),dp(8));isClickable=true;isFocusable=true;setOnClickListener{dialog.dismiss();launch(key)}}
-    val icon=ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER}
-    bindIcon(icon,key)
-    r.addView(icon,LinearLayout.LayoutParams(dp(36),dp(36)).apply{marginEnd=dp(12)})
-    r.addView(heading(label(key),15f),LinearLayout.LayoutParams(0,-2,1f))
-    r.addView(FwGlyph(this,"chevron",muted),LinearLayout.LayoutParams(dp(18),dp(18)))
-    body.addView(r);body.addView(gap(6))
-   }
+    }
+   })
+   body.addView(gap(7))
+   body.addView(actionRow("remove","Remove folder shortcut","Keep its saved members and installed apps"){
+    dialog.dismiss()
+    val slots=if(dock)state.dock else state.pages[state.page]
+    val index=slots.indexOf("folder:"+name);if(index>=0){slots[index]="";save();render()}
+   })
   }
  }
  private fun renameFolder(old:String){
@@ -562,7 +612,15 @@ class HomeActivity : ComponentActivity() {
  private inner class IconTile:LinearLayout(this@HomeActivity){
   private val icon=ImageView(this@HomeActivity).apply{scaleType=ImageView.ScaleType.FIT_CENTER}
   private val placeholder=text("?",32f)
-  private val folderIcon=FwGlyph(this@HomeActivity,"folder",blue).apply{background=shape(panel,14,line);setPadding(dp(7),dp(7),dp(7),dp(7))}
+  private val folderIcon=col().apply{background=shape(Color.argb(215,23,36,49),12,line);setPadding(dp(4),dp(4),dp(4),dp(4))}
+  private val previewIcons=List(4){ImageView(this@HomeActivity).apply{scaleType=ImageView.ScaleType.FIT_CENTER;importantForAccessibility=View.IMPORTANT_FOR_ACCESSIBILITY_NO}}
+  init{
+   repeat(2){r->
+    val line=row()
+    repeat(2){c->line.addView(previewIcons[r*2+c],LinearLayout.LayoutParams(0,-1,1f).apply{setMargins(dp(1),dp(1),dp(1),dp(1))})}
+    folderIcon.addView(line,LinearLayout.LayoutParams(-1,0,1f))
+   }
+  }
   private val name=text("",12f).apply{
    includeFontPadding=false;setLineSpacing(0f,1f);maxLines=2;ellipsize=TextUtils.TruncateAt.END
    gravity=Gravity.TOP or Gravity.CENTER_HORIZONTAL
@@ -595,11 +653,18 @@ class HomeActivity : ComponentActivity() {
    val isFolder=key.startsWith("folder:")
    placeholder.visibility=if(known||isFolder)View.GONE else View.VISIBLE
    folderIcon.visibility=if(isFolder)View.VISIBLE else View.GONE
+   val preview=if(isFolder)folders[key.removePrefix("folder:")].orEmpty().take(4) else emptyList()
+   previewIcons.forEachIndexed{i,image->
+    val member=preview.getOrNull(i)
+    image.visibility=if(member==null)View.INVISIBLE else View.VISIBLE
+    bindIcon(image,member.orEmpty())
+    if(member!=null&&member !in appsByKey)image.setImageResource(android.R.drawable.ic_menu_help)
+   }
    placeholder.text="?"
    bindIcon(icon,key)
    val title=label(key);if(name.text.toString()!=title)name.text=title;if(fromDrawer)name.setShadowLayer(0f,0f,0f,Color.TRANSPARENT)else name.setShadowLayer(3f,0f,1f,Color.BLACK)
    contentDescription=label(key)
-   setOnClickListener{launch(key)}
+   setOnClickListener{if(isFolder)openFolder(key.removePrefix("folder:"),this)else launch(key)}
    setOnLongClickListener{
     if(state.locked){appInfo(key);true}
     else if(!fingerDown){if(fromDrawer)appMenu(key)else homeMenu(key,dock);true}
@@ -661,6 +726,7 @@ class HomeActivity : ComponentActivity() {
  }
  private fun removeDraggedShortcut(item:DragItem):Boolean{
   if(state.locked||item.fromDrawer)return false
+  if(item.folder!=null)return LayoutHousekeeping.removeMember(snapshot(),item.folder,item.key)&&save()
   val source=if(item.dock)state.dock else state.pages.getOrNull(item.page) ?: return false
   val i=source.indexOf(item.key)
   if(i<0)return false
@@ -673,6 +739,7 @@ class HomeActivity : ComponentActivity() {
   val bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
   val canvas=Canvas(bitmap);canvas.scale(w.toFloat()/source.width.coerceAtLeast(1),h.toFloat()/source.height.coerceAtLeast(1));source.draw(canvas)
   val shadow=ImageView(this).apply{setImageBitmap(bitmap);alpha=.88f;scaleType=ImageView.ScaleType.FIT_CENTER;layout(0,0,w,h)}
+  if(item.folder!=null)closeFolder()
   dragItem=item;dragShadow=shadow;dragging=true;gestureAllowed=false;drawerDismissAllowed=false;cancelChild=true
   dragStartX=fingerX;dragStartY=fingerY;dragMoved=false;dragOriginPage=state.page;previewSide=0;edgeDirection=0;edgeLatched=false;clearFolderHover()
   if(item.fromDrawer){
@@ -753,7 +820,7 @@ class HomeActivity : ComponentActivity() {
   clearFolderHover()
   dragShadow?.let{root.overlay.remove(it)};dragShadow=null;dragItem=null
   highlight(null);dragging=false;cancelChild=false
-  val same=slot!=null&&!item.fromDrawer&&item.dock==slot.dock&&(slot.dock||item.page==state.page)&&(if(slot.dock)state.dock else state.pages[state.page]).getOrNull(slot.index)==item.key
+  val same=slot!=null&&!item.fromDrawer&&item.folder==null&&item.dock==slot.dock&&(slot.dock||item.page==state.page)&&(if(slot.dock)state.dock else state.pages[state.page]).getOrNull(slot.index)==item.key
   if(previewSide!=0&&slot?.dock==true){discardPreview();state.page=dragOriginPage}
   val changed=slot!=null&&!same&&applyDrop(item,slot,group)
   val saved=if(changed){keepPreview();save()}else false
@@ -765,12 +832,13 @@ class HomeActivity : ComponentActivity() {
   if(item.fromDrawer&&commit&&dragMoved&&!saved&&slot==null)toast("Drop on a home or dock position")
   refreshAfterDrag=false;render()
   if(commit&&(!dragMoved||same)){
-   if(item.fromDrawer)appMenu(item.key)else homeMenu(item.key,item.dock)
-  }
+   if(item.folder!=null)openFolder(item.folder)else if(item.fromDrawer)appMenu(item.key)else homeMenu(item.key,item.dock)
+  }else if(item.folder!=null&&commit&&!saved)toast("Drop on an empty home or dock position")
  }
- private data class DragItem(val key:String,val fromDrawer:Boolean,val dock:Boolean,val page:Int)
+ private data class DragItem(val key:String,val fromDrawer:Boolean,val dock:Boolean,val page:Int,val folder:String?=null)
  private fun homeMenu(key:String,dock:Boolean){
   if(state.locked)return
+  if(key.startsWith("folder:")){folderSettings(key.removePrefix("folder:"),dock);return}
   sheet(label(key),if(dock)"Dock shortcut" else "Home screen shortcut"){body,dialog->
    fun entry(glyph:String,title:String,subtitle:String,action:()->Unit){
     body.addView(actionRow(glyph,title,subtitle){dialog.dismiss();action()});body.addView(gap(7))
@@ -808,7 +876,7 @@ class HomeActivity : ComponentActivity() {
   val item=dragItem ?: return null
   if(slot==null||state.locked)return null
   val target=(if(slot.dock)state.dock else state.pages[state.page]).getOrNull(slot.index).orEmpty()
-  if(!FolderDrop.canGroup(item.key,target))return null
+  if(!FolderDrop.canGroup(item.key,target)||item.folder!=null&&target=="folder:"+item.folder)return null
   if(target.startsWith("folder:")&&folders[target.removePrefix("folder:")]==null)return null
   return FolderTarget(if(slot.dock)-1 else state.page,slot.dock,slot.index,target)
  }
@@ -824,6 +892,7 @@ class HomeActivity : ComponentActivity() {
  }
  private fun applyDrop(item:DragItem,slot:DropSlot,group:Boolean):Boolean{
   val dest=if(slot.dock)state.dock else state.pages[state.page]
+  if(item.folder!=null)return LayoutHousekeeping.dropMember(snapshot(),item.folder,item.key,dest,slot.index,if(slot.dock)7 else 36,group)
   val source=if(item.fromDrawer)null else if(item.dock)state.dock else state.pages.getOrNull(item.page)
   val sourceIndex=source?.indexOf(item.key) ?: -1
   if(!item.fromDrawer && sourceIndex<0)return false
@@ -901,6 +970,7 @@ class HomeActivity : ComponentActivity() {
   return out
  }
  private fun render() {
+  closeFolder()
   state.normalize()
   clearFolderHover();highlight(null)
   tileMetrics=null

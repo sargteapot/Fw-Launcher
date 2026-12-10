@@ -1,6 +1,11 @@
 # FW Launcher live handover
 
-## CURRENT DEVELOPMENT — twenty-fourth alpha, 10 December 2026
+## CURRENT DEVELOPMENT — twenty-fifth alpha, 11 December 2026
+
+- Owner requested Nova-like folders rather than bottom-sheet list: first four app icons visible in closed folder, compact expansion near the shortcut with app grid, drag individual members out, long-press folder settings. Candidate v0.25.0-alpha (code 25) implements a two-by-two preview using existing cached icon loader, anchored in-activity FW folder panel with brief expansion animation, outside tap/Back close, existing native drag engine extended with folder source. Drag to empty home/dock slot or deliberate group hover; invalid drop retains member, last member removes empty folder references, trash hold removes shortcut only. Long-press folder and release without dragging opens settings (rename, accessible move-out fallback, remove shortcut); moving the folder itself remains supported. Existing schema, member order, widgets, signing and update policies unchanged. Added model regression tests. Real touch/scroll/animation QA and CI/signing pending. No other app changes.
+- v0.24.0-alpha CI 48496325303 and signed workflow 48496325226 passed. Per-widget frame settings retained. No stable approval.
+
+## PREVIOUS DEVELOPMENT — twenty-fourth alpha, 10 December 2026
 
 - Owner screenshot confirms native widgets including FW Speedometer display, but blue frame can surround empty space in a transparent provider layout. Owner explicitly requested per-widget border switch. Candidate v0.24.0-alpha (code 24) adds independent FW border toggle for each widget instance in Personalise > Manage widgets. Border off keeps rounded clipping when global FW styling is enabled; global off still restores original provider rendering. Existing and new widgets default to border on, preserving prior behaviour. Overrides persist in optional schema-2 borderlessWidgets array, keyed by local widget ID, with stale-ID filtering and deletion cleanup. Atomic layout save/recovery retained; regression tests for legacy migration, independent override persistence and stale IDs. No changes to native widget refresh, grid, binding, other apps, signer, permissions or dependencies. Build/signing and device verification pending. No stable release.
 
