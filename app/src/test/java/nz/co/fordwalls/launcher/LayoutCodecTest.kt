@@ -11,10 +11,25 @@ class LayoutCodecTest {
   assertEquals(listOf("app/d"),a.folders["Work"])
   assertEquals(listOf(1 to 42),a.widgets)
   assertEquals(180,a.widgetHeights[42])
+  assertTrue(a.borderlessWidgets.isEmpty())
   a.state.homePage=1
   val b=LayoutCodec.decode(LayoutCodec.encode(a))
   assertEquals(a,b)
   b.state.page=0;b.state.goHome();assertEquals(1,b.state.page)
+ }
+ @Test fun widgetBorderOverridesRoundTripIndependently(){
+  val s=LayoutSnapshot(LayoutState(),mutableMapOf(),mutableListOf(0 to 41,0 to 42),mutableMapOf())
+  s.borderlessWidgets.add(42)
+  val restored=LayoutCodec.decode(LayoutCodec.encode(s))
+  assertEquals(setOf(42),restored.borderlessWidgets)
+  assertFalse(41 in restored.borderlessWidgets)
+  assertEquals(s,restored)
+  restored.borderlessWidgets.remove(42)
+  assertTrue(LayoutCodec.decode(LayoutCodec.encode(restored)).borderlessWidgets.isEmpty())
+ }
+ @Test fun ignoreStaleWidgetBorderIds(){
+  val s=LayoutSnapshot(LayoutState(),mutableMapOf(),mutableListOf(0 to 42),mutableMapOf(),borderlessWidgets=mutableSetOf(42,99))
+  assertEquals(setOf(42),LayoutCodec.decode(LayoutCodec.encode(s)).borderlessWidgets)
  }
  @Test fun rejectInvalidLayout(){
   assertTrue(runCatching{LayoutCodec.decode("{}".toByteArray())}.isFailure)

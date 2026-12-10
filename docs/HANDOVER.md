@@ -1,6 +1,10 @@
 # FW Launcher live handover
 
-## CURRENT HANDOVER — verified twenty-third alpha, 10 December 2026
+## CURRENT DEVELOPMENT — twenty-fourth alpha, 10 December 2026
+
+- Owner screenshot confirms native widgets including FW Speedometer display, but blue frame can surround empty space in a transparent provider layout. Owner explicitly requested per-widget border switch. Candidate v0.24.0-alpha (code 24) adds independent FW border toggle for each widget instance in Personalise > Manage widgets. Border off keeps rounded clipping when global FW styling is enabled; global off still restores original provider rendering. Existing and new widgets default to border on, preserving prior behaviour. Overrides persist in optional schema-2 borderlessWidgets array, keyed by local widget ID, with stale-ID filtering and deletion cleanup. Atomic layout save/recovery retained; regression tests for legacy migration, independent override persistence and stale IDs. No changes to native widget refresh, grid, binding, other apps, signer, permissions or dependencies. Build/signing and device verification pending. No stable release.
+
+## PREVIOUS HANDOVER — verified twenty-third alpha, 10 December 2026
 
 - v0.23.0-alpha (code 23) published successfully with APK and checksum; source 2d6efa9f6cf582559db221afdedee3e8c067fc79, signed workflow 48492181773 and Android CI 48492181887 both passed. Release: https://github.com/sargteapot/Fw-Launcher/releases/tag/v0.23.0-alpha. Owner reports the latest changes appear to have worked on their phone; appearance remains slightly imperfect but acceptable. Treat this as positive device feedback, not exhaustive provider compatibility testing. Keep current native widget implementation and optional FW frame; avoid additional speculative styling or custom widgets. Resume portable backup/import/export, safe restoration and performance/reliability priorities. No stable approval.
 

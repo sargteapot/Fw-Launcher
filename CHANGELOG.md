@@ -70,3 +70,6 @@ Snap widget placement, moves and resizing to measured home-grid cells; preserve 
 
 ## 0.23.0-alpha (candidate)
 One bounded native host reconnect after committed widget resize; rounded clipping of the visible provider surface and thin Falcon Blue accent frame. Optional styling, existing grid and widget IDs retained. Device validation pending.
+
+## 0.24.0-alpha (candidate)
+Per-widget Falcon Blue border switches, independent of rounded clipping, persisted with the layout. Existing global styling switch retained. No widget refresh or binding changes.

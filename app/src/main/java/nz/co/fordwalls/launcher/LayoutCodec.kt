@@ -2,7 +2,7 @@ package nz.co.fordwalls.launcher
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class LayoutSnapshot(val state:LayoutState,val folders:MutableMap<String,MutableList<String>>,val widgets:MutableList<Pair<Int,Int>>,val widgetHeights:MutableMap<Int,Int>,val widgetWidths:MutableMap<Int,Int> = mutableMapOf(),val widgetPositions:MutableMap<Int,WidgetPosition> = mutableMapOf())
+data class LayoutSnapshot(val state:LayoutState,val folders:MutableMap<String,MutableList<String>>,val widgets:MutableList<Pair<Int,Int>>,val widgetHeights:MutableMap<Int,Int>,val widgetWidths:MutableMap<Int,Int> = mutableMapOf(),val widgetPositions:MutableMap<Int,WidgetPosition> = mutableMapOf(),val borderlessWidgets:MutableSet<Int> = mutableSetOf())
 object LayoutCodec {
  fun encode(snapshot:LayoutSnapshot):ByteArray {
   val s=snapshot.state
@@ -16,7 +16,7 @@ object LayoutCodec {
   val widgets=JSONArray();snapshot.widgets.forEach{widgets.put(JSONArray(listOf(it.first,it.second)))}
   return JSONObject().put("schema",2).put("columns",s.columns).put("page",s.page).put("homePage",s.homePage).put("locked",s.locked)
    .put("pages",pages).put("dock",JSONArray(s.dock)).put("folders",f).put("widgets",widgets)
-   .put("widgetHeights",h).put("widgetWidths",widths).put("widgetPositions",positions).toString().toByteArray(Charsets.UTF_8)
+   .put("widgetHeights",h).put("widgetWidths",widths).put("widgetPositions",positions).put("borderlessWidgets",JSONArray(snapshot.borderlessWidgets.sorted())).toString().toByteArray(Charsets.UTF_8)
  }
  fun decode(bytes:ByteArray):LayoutSnapshot {
   require(bytes.size in 1..1048576)
@@ -41,6 +41,9 @@ object LayoutCodec {
   j.optJSONObject("widgetWidths")?.let{w->w.keys().forEach{k->k.toIntOrNull()?.let{id->widths[id]=w.getInt(k).coerceIn(48,1000)}}}
   val positions=mutableMapOf<Int,WidgetPosition>()
   j.optJSONObject("widgetPositions")?.let{p->p.keys().forEach{k->k.toIntOrNull()?.let{id->val a=p.getJSONArray(k);require(a.length()==2);positions[id]=WidgetPosition(a.getInt(0).coerceIn(0,10000),a.getInt(1).coerceIn(0,10000))}}}
-  return LayoutSnapshot(s,folders,widgets,heights,widths,positions)
+  val borderless=mutableSetOf<Int>()
+  val ids=widgets.map{it.second}.toSet()
+  j.optJSONArray("borderlessWidgets")?.let{a->require(a.length()<=512);for(i in 0 until a.length()){val id=a.getInt(i);if(id in ids)borderless.add(id)}}
+  return LayoutSnapshot(s,folders,widgets,heights,widths,positions,borderless)
  }
 }

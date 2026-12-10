@@ -134,6 +134,7 @@ class HomeActivity : ComponentActivity() {
  private val widgetHeights=mutableMapOf<Int,Int>()
  private val widgetWidths=mutableMapOf<Int,Int>()
  private val widgetPositions=mutableMapOf<Int,WidgetPosition>()
+ private val borderlessWidgets=mutableSetOf<Int>()
  private val widgetRects=linkedMapOf<Int,WidgetBox>()
  private var workspace:FrameLayout?=null
  private var widgetGrid:WidgetGrid?=null
@@ -433,12 +434,13 @@ class HomeActivity : ComponentActivity() {
    }
   }
  }
- private fun snapshot()=LayoutSnapshot(state,folders,widgets,widgetHeights,widgetWidths,widgetPositions)
+ private fun snapshot()=LayoutSnapshot(state,folders,widgets,widgetHeights,widgetWidths,widgetPositions,borderlessWidgets)
  private fun applySnapshot(value:LayoutSnapshot){
   state=value.state;folders.clear();folders.putAll(value.folders);widgets.clear();widgets.addAll(value.widgets)
   widgetHeights.clear();widgetHeights.putAll(value.widgetHeights)
   widgetWidths.clear();widgetWidths.putAll(value.widgetWidths)
   widgetPositions.clear();widgetPositions.putAll(value.widgetPositions)
+  borderlessWidgets.clear();borderlessWidgets.addAll(value.borderlessWidgets)
  }
  private fun writeVerified(file:AtomicFile,bytes:ByteArray){
   val stream=file.startWrite()
@@ -979,7 +981,7 @@ class HomeActivity : ComponentActivity() {
      host.createView(this,id,info).also{widgetSizes.remove(id);widgetHostErrors.remove(id)}
     }
     (widget.parent as? ViewGroup)?.removeView(widget)
-    (widget as? FwWidgetView)?.setRoundedCorners(prefs.getBoolean("roundedWidgets",true))
+    applyWidgetAppearance(id,widget)
     widget.translationX=0f;widget.translationY=0f;widget.alpha=1f
     activeWidgets.add(widget)
     canvas.addView(widget,FrameLayout.LayoutParams(1,1))
@@ -1368,7 +1370,7 @@ class HomeActivity : ComponentActivity() {
  private fun removeWidget(id:Int){
   if(state.locked){toast("Unlock the layout first");return}
   if(widgets.none{it.second==id})return
-  widgets.removeAll{it.second==id};widgetHeights.remove(id);widgetWidths.remove(id);widgetPositions.remove(id)
+  widgets.removeAll{it.second==id};widgetHeights.remove(id);widgetWidths.remove(id);widgetPositions.remove(id);borderlessWidgets.remove(id)
   if(selectedWidget==id)selectedWidget=null
   if(save()){
    cancelWidgetRefresh(id)
@@ -1379,11 +1381,21 @@ class HomeActivity : ComponentActivity() {
   }
   render()
  }
+ private fun applyWidgetAppearance(id:Int,view:AppWidgetHostView){
+  (view as? FwWidgetView)?.setAppearance(prefs.getBoolean("roundedWidgets",true),id !in borderlessWidgets)
+ }
+ private fun setWidgetBorder(id:Int,enabled:Boolean):Boolean{
+  if(state.locked||widgets.none{it.second==id})return false
+  if(enabled)borderlessWidgets.remove(id)else borderlessWidgets.add(id)
+  val ok=save()
+  widgetViews[id]?.let{applyWidgetAppearance(id,it)}
+  return ok
+ }
  private fun manageWidgets(){
   if(state.locked){toast("Unlock the layout first");return}
   val ids=widgets.filter{it.first==state.page}.map{it.second}
   if(ids.isEmpty()){toast("No widgets on this page");return}
-  sheet("Manage widgets","Resize or remove widgets on this page"){body,dialog->
+  sheet("Manage widgets","Appearance, resizing and removal on this page"){body,dialog->
    ids.forEach{id->
     val info=manager.getAppWidgetInfo(id)
     val name=info?.loadLabel(packageManager) ?: "Unavailable widget"
@@ -1391,6 +1403,8 @@ class HomeActivity : ComponentActivity() {
     body.addView(sectionLabel(name))
     body.addView(detail(widgetStatus(id)))
     body.addView(gap(6))
+    body.addView(toggleRow("widgets","FW border",if(prefs.getBoolean("roundedWidgets",true))"Show the blue frame for this widget only" else "Saved for when FW widget styling is enabled",id !in borderlessWidgets){enabled->setWidgetBorder(id,enabled)})
+    body.addView(gap(7))
     body.addView(actionRow("refresh","Refresh widget","Reload without removing its binding or position"){dialog.dismiss();refreshWidget(id)})
     body.addView(gap(7))
     body.addView(actionRow("resize","Move on home screen","Drag the widget or its resize handles"){dialog.dismiss();selectedWidget=id;syncWidgetOutline()})
@@ -1623,8 +1637,8 @@ class HomeActivity : ComponentActivity() {
    }
    toggle("lock","Lock layout","Prevent accidental changes to icons and widgets",state.locked){value->state.locked=value;val ok=save();render();ok}
    entry("widgets","Add widget","Choose a native Android widget"){pickWidget()}
-   toggle("widgets","FW widget styling","Rounded corners and Falcon Blue frame; disable for original appearance",prefs.getBoolean("roundedWidgets",true)){value->
-    val ok=preference("roundedWidgets",value);if(ok)widgetViews.values.forEach{(it as? FwWidgetView)?.setRoundedCorners(value)};ok
+   toggle("widgets","FW widget styling","Rounded corners and optional frames; customise each border in Manage widgets",prefs.getBoolean("roundedWidgets",true)){value->
+    val ok=preference("roundedWidgets",value);if(ok)widgetViews.forEach{(id,view)->applyWidgetAppearance(id,view)};ok
    }
    body.addView(sectionLabel("APP DRAWER"))
    entry("sort","App sorting",drawerSort.title){sortMenu{settings()}}

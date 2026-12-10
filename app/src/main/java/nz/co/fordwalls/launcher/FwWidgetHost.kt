@@ -22,6 +22,7 @@ class FwWidgetView(context:Context):AppWidgetHostView(context){
  var contentRevision=0L
   private set
  private var rounded=true
+ private var border=true
  private val clipPath=Path()
  private val surface=RectF()
  private val nextSurface=RectF()
@@ -44,13 +45,14 @@ class FwWidgetView(context:Context):AppWidgetHostView(context){
   }
   return true
  }
- fun setRoundedCorners(enabled:Boolean){
-  rounded=enabled;surface.setEmpty();invalidate()
+ fun setAppearance(roundedCorners:Boolean,showBorder:Boolean){
+  rounded=roundedCorners;border=showBorder;surface.setEmpty();invalidate()
  }
  override fun dispatchDraw(canvas:Canvas){
   if(!rounded||!updateSurface()){super.dispatchDraw(canvas);return}
   val saved=canvas.save()
   try{canvas.clipPath(clipPath);super.dispatchDraw(canvas)}finally{canvas.restoreToCount(saved)}
+  if(!border)return
   // Inset the thin accent so the entire stroke stays inside the widget bounds.
   val stroke=1.5f*resources.displayMetrics.density
   frame.strokeWidth=stroke
