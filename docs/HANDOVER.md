@@ -2,6 +2,8 @@
 
 ## CURRENT DEVELOPMENT — twenty-fifth alpha, 11 December 2026
 
+- Owner approved the folder design illustration. Initial CI 48603143540 and signed run 48603143670 failed compilation at HomeActivity.kt:529: four-argument Color.rgb call. Corrected to Color.argb; retry the unpublished 0.25.0-alpha with the existing signing identity. No layout or feature changes in this retry. Publication and device testing still pending.
+
 - Owner requested Nova-like folders rather than bottom-sheet list: first four app icons visible in closed folder, compact expansion near the shortcut with app grid, drag individual members out, long-press folder settings. Candidate v0.25.0-alpha (code 25) implements a two-by-two preview using existing cached icon loader, anchored in-activity FW folder panel with brief expansion animation, outside tap/Back close, existing native drag engine extended with folder source. Drag to empty home/dock slot or deliberate group hover; invalid drop retains member, last member removes empty folder references, trash hold removes shortcut only. Long-press folder and release without dragging opens settings (rename, accessible move-out fallback, remove shortcut); moving the folder itself remains supported. Existing schema, member order, widgets, signing and update policies unchanged. Added model regression tests. Real touch/scroll/animation QA and CI/signing pending. No other app changes.
 - v0.24.0-alpha CI 48496325303 and signed workflow 48496325226 passed. Per-widget frame settings retained. No stable approval.
 

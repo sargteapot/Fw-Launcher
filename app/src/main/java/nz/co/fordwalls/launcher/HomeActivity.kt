@@ -526,7 +526,7 @@ class HomeActivity : ComponentActivity() {
   val content=findViewById<FrameLayout>(android.R.id.content) ?: return
   closeFolder();endWidgetEditing()
   val layer=FrameLayout(this).apply{setBackgroundColor(Color.argb(85,0,0,0));isClickable=true;setOnClickListener{closeFolder()}}
-  val card=col().apply{background=shape(Color.rgb(225,16,25,35),24,line);setPadding(dp(12),dp(12),dp(12),dp(12));isClickable=true;elevation=dp(8).toFloat()}
+  val card=col().apply{background=shape(Color.argb(225,16,25,35),24,line);setPadding(dp(12),dp(12),dp(12),dp(12));isClickable=true;elevation=dp(8).toFloat()}
   val title=heading(name,18f).apply{gravity=Gravity.CENTER;maxLines=1;ellipsize=TextUtils.TruncateAt.END}
   card.addView(title,LinearLayout.LayoutParams(-1,dp(36)))
   val scroll=ScrollView(this).apply{isFillViewport=false;isVerticalScrollBarEnabled=false;overScrollMode=View.OVER_SCROLL_IF_CONTENT_SCROLLS}
