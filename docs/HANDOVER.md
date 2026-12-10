@@ -1,10 +1,12 @@
 # FW Launcher live handover
 
-## CURRENT DEVELOPMENT — twenty-third alpha, 10 December 2026
+## CURRENT HANDOVER — verified twenty-third alpha, 10 December 2026
+
+- v0.23.0-alpha (code 23) published successfully with APK and checksum; source 2d6efa9f6cf582559db221afdedee3e8c067fc79, signed workflow 48492181773 and Android CI 48492181887 both passed. Release: https://github.com/sargteapot/Fw-Launcher/releases/tag/v0.23.0-alpha. Owner reports the latest changes appear to have worked on their phone; appearance remains slightly imperfect but acceptable. Treat this as positive device feedback, not exhaustive provider compatibility testing. Keep current native widget implementation and optional FW frame; avoid additional speculative styling or custom widgets. Resume portable backup/import/export, safe restoration and performance/reliability priorities. No stable approval.
 
 - Verified 0.22.0-alpha signed publication (48434212924) and Android CI (48434212897) passed; APK 5,086,725 bytes plus checksum published. Owner screenshots show the clock changes responsive content at unchanged outer bounds only after switching apps, and corners still look square. Device issue remains unresolved.
 - Candidate v0.23.0-alpha (code 23): on committed size change, one debounced native AppWidgetHost stop/start listening cycle after 650 ms, only for visible widget while not editing/closing. Keep same widget ID and attached view, preserve grid and bindings, cancel on lifecycle stop. Existing bounded options retry retained; no polling, provider-specific hacks or custom widgets. This reproduces the relevant lifecycle step, not a guarantee of provider response.
-- FW styling now clips the actual native child surface in dispatchDraw (rather than invisible outer host padding), with 18dp corners and a visible thin translucent Falcon Blue frame. No added background, padding, dependency or permission. Existing appearance switch renamed FW widget styling; off restores provider appearance. Added pure reconnect guard regression test. Build/signing pending and real Samsung verification required. Stable-only updater and Hub untouched.
+- FW styling now clips the actual native child surface in dispatchDraw (rather than invisible outer host padding), with 18dp corners and a visible thin translucent Falcon Blue frame. No added background, padding, dependency or permission. Existing appearance switch renamed FW widget styling; off restores provider appearance. Added pure reconnect guard regression test. Build/signing passed; owner reports improvement on device; broader provider QA remains outstanding. Stable-only updater and Hub untouched.
 - If still delayed, identify exact provider, test another widget and compare with Nova; investigate actual RemoteViews and provider lifecycle before further release changes. Portable backup/restore and broader device QA remain outstanding.
 
 ## PREVIOUS DEVELOPMENT — twenty-second alpha, 10 December 2026
