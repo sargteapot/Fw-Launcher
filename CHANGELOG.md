@@ -76,3 +76,6 @@ Per-widget Falcon Blue border switches, independent of rounded clipping, persist
 
 ## 0.25.0-alpha (candidate)
 Closed folders preview first four member icons, compact anchored expanding folder grid, direct member drag to home/dock, and folder settings on long press. Safe member-drop regression tests. Device QA pending.
+
+## 0.26.0-alpha (candidate)
+Selectable launcher-wide icon shapes with squircle default, custom corners and optional legacy size normalisation; cached native adaptive/legacy icon rendering. Existing layout and widget behaviour unchanged. Device QA pending.

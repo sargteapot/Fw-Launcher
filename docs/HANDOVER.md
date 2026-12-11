@@ -1,6 +1,12 @@
 # FW Launcher live handover
 
-## CURRENT DEVELOPMENT — twenty-fifth alpha, 11 December 2026
+## CURRENT DEVELOPMENT — twenty-sixth alpha, 12 December 2026
+
+- Verified 0.25.0-alpha signed workflow 48625200352 and CI 48625200349 passed; APK and checksum published at https://github.com/sargteapot/Fw-Launcher/releases/tag/v0.25.0-alpha. Owner screenshot confirms closed folder icon previews on device; full drag QA still outstanding.
+- Owner noticed square FW legacy app icons beside rounded Android icons and approved squircle default plus alternatives. Candidate v0.26.0-alpha (code 26) adds Settings > Icon appearance with Samsung-inspired squircle (default), Original, Rounded square, Circle, Square, Custom corners (0–50% radius), optional modest legacy icon size normalisation (off by default). Shared preferences persist selection. Existing worker and bounded cache rasterise masks once per icon; generation invalidation protects against outdated asynchronous results. Adaptive icons use native layers with Android's documented inset, legacy artwork retains transparency; no artificial background, no changes to actual installed apps. Original uses prior rendering. Home, dock, drawer and folder member icons share rendering. Regression tests cover shape defaults and radius/normalisation limits; bitmap/visual and device QA pending. No changes to widgets, saved layout schema, FW Hub, signing, permissions or dependencies. Build/signing pending; alpha only.
+- Backup/export/import and wider reliability work remain outstanding.
+
+## PREVIOUS DEVELOPMENT — twenty-fifth alpha, 11 December 2026
 
 - Owner approved the folder design illustration. Initial CI 48603143540 and signed run 48603143670 failed compilation at HomeActivity.kt:529: four-argument Color.rgb call. Corrected to Color.argb; retry the unpublished 0.25.0-alpha with the existing signing identity. No layout or feature changes in this retry. Publication and device testing still pending.
 

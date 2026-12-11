@@ -407,6 +407,13 @@ class HomeActivity : ComponentActivity() {
    }
   }
  }
+ private fun iconAppearance()=IconAppearance(IconShape.read(prefs.getString("iconShape",null)),prefs.getInt("iconCornerPercent",24),prefs.getBoolean("normalizeIcons",false))
+ private fun updateIconAppearance(appearance:IconAppearance):Boolean{
+  val ok=prefs.edit().putString("iconShape",appearance.shape.name).putInt("iconCornerPercent",appearance.cornerPercent).putBoolean("normalizeIcons",appearance.normalize).commit()
+  if(!ok){toast("Icon appearance could not be saved");return false}
+  iconGeneration++;iconCache.evictAll();iconWaiters.clear();render()
+  return true
+ }
  private fun bindIcon(view:ImageView,key:String){
   val previous=view.tag
   view.tag=key
@@ -424,11 +431,12 @@ class HomeActivity : ComponentActivity() {
   iconWaiters[key]=mutableListOf(WeakReference(view))
   val generation=iconGeneration
   val pixels=dp(56).coerceIn(72,168)
+  val appearance=iconAppearance()
   if(iconWorker.isShutdown)return
   iconWorker.execute{
    val bitmap=runCatching{
     val drawable=packageManager.getActivityIcon(app.component)
-    Bitmap.createBitmap(pixels,pixels,Bitmap.Config.ARGB_8888).also{bmp->drawable.setBounds(0,0,pixels,pixels);drawable.draw(Canvas(bmp))}
+    IconRenderer.render(drawable,pixels,appearance)
    }.getOrNull()
    runOnUiThread{
     if(isDestroyed||generation!=iconGeneration)return@runOnUiThread
@@ -1676,6 +1684,60 @@ class HomeActivity : ComponentActivity() {
   })
   showTabs();showOrder();populate();drawerRefresh={val savedPosition=grid.firstVisiblePosition;populate();adapter.notifyDataSetChanged();if(grid.count>0)grid.setSelection(savedPosition.coerceIn(0,grid.count-1))};root.isFocusableInTouchMode=true;root.requestFocus()
  }
+ private fun iconAppearanceMenu(){
+  var appearance=iconAppearance()
+  sheet("Icon appearance","Choose a shape for home, dock, folders and drawer"){body,dialog->
+   val preview=row().apply{gravity=Gravity.CENTER}
+   for(key in apps.take(5).map{it.key}){
+    val image=ImageView(this).apply{scaleType=ImageView.ScaleType.FIT_CENTER}
+    bindIcon(image,key);preview.addView(image,LinearLayout.LayoutParams(dp(43),dp(43)).apply{setMargins(dp(4),dp(4),dp(4),dp(4))})
+   }
+   body.addView(preview);body.addView(gap(8))
+   body.addView(sectionLabel("ICON SHAPE"))
+   for(choice in IconShape.entries){
+    val option=row().apply{background=touchSurface(panel,14,line);setPadding(dp(12),dp(8),dp(12),dp(8));minimumHeight=dp(52);isClickable=true;isFocusable=true}
+    val sample=object:View(this){
+     private val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply{color=blue}
+     override fun onDraw(canvas:Canvas){
+      super.onDraw(canvas)
+      canvas.drawPath(IconRenderer.path(minOf(width,height).toFloat(),appearance.copy(shape=choice)),paint)
+     }
+    }
+    option.addView(sample,LinearLayout.LayoutParams(dp(29),dp(29)).apply{marginEnd=dp(14)})
+    option.addView(heading(choice.title,15f),LinearLayout.LayoutParams(0,-2,1f))
+    if(choice==appearance.shape)option.addView(FwGlyph(this,"check",blue),LinearLayout.LayoutParams(dp(22),dp(22)))
+    option.contentDescription=choice.title+(if(choice==appearance.shape)", selected" else "")
+    option.setOnClickListener{
+     if(updateIconAppearance(appearance.copy(shape=choice))){dialog.dismiss();iconAppearanceMenu()}
+    }
+    body.addView(option);body.addView(gap(6))
+   }
+   if(appearance.shape==IconShape.CUSTOM){
+    val radius=detail("Corner radius: "+appearance.cornerPercent+"%")
+    body.addView(radius)
+    val seek=SeekBar(this).apply{
+     max=50;progress=appearance.cornerPercent.coerceIn(0,50);contentDescription="Corner radius"
+     setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+      override fun onStartTrackingTouch(seekBar:SeekBar){}
+      override fun onProgressChanged(seekBar:SeekBar,progress:Int,fromUser:Boolean){
+       if(fromUser){appearance=appearance.copy(cornerPercent=progress);radius.text="Corner radius: "+progress+"%"}
+      }
+      override fun onStopTrackingTouch(seekBar:SeekBar){
+       if(updateIconAppearance(appearance)){dialog.dismiss();iconAppearanceMenu()}
+      }
+     })
+    }
+    body.addView(seek)
+    body.addView(button("Apply corner radius"){if(updateIconAppearance(appearance)){dialog.dismiss();iconAppearanceMenu()}})
+   }
+   body.addView(gap(8))
+   body.addView(toggleRow("resize","Normalise small icons","Gently enlarge small legacy icons; Original remains unchanged",appearance.normalize){value->
+    if(updateIconAppearance(appearance.copy(normalize=value))){appearance=appearance.copy(normalize=value);dialog.dismiss();iconAppearanceMenu();true}else false
+   })
+   body.addView(gap(6))
+   body.addView(detail("Original keeps the app's supplied icon. Other shapes may trim legacy artwork at the corners; transparent artwork stays transparent."))
+  }
+ }
  private fun settings(){
   sheet("Launcher settings","Personalise your FW experience"){body,dialog->
    fun open(action:()->Unit){dialog.dismiss();action()}
@@ -1705,6 +1767,7 @@ class HomeActivity : ComponentActivity() {
     val sizes=listOf(36,40,45,50,56,64)
     AlertDialog.Builder(this).setTitle("Icon size").setSingleChoiceItems(sizes.map{it.toString()+" dp"}.toTypedArray(),sizes.indexOf(prefs.getInt("iconSize",45))){d,i->prefs.edit().putInt("iconSize",sizes[i]).apply();render();d.dismiss();settings()}.setNegativeButton("Cancel",null).show()
    }
+   entry("apps","Icon appearance",iconAppearance().shape.title+" • Home, dock and drawer"){iconAppearanceMenu()}
    toggle("lock","Lock layout","Prevent accidental changes to icons and widgets",state.locked){value->state.locked=value;val ok=save();render();ok}
    entry("widgets","Add widget","Choose a native Android widget"){pickWidget()}
    toggle("widgets","FW widget styling","Rounded corners and optional frames; customise each border in Manage widgets",prefs.getBoolean("roundedWidgets",true)){value->
