@@ -2,6 +2,22 @@ package nz.co.fordwalls.launcher
 import org.junit.Assert.*
 import org.junit.Test
 class HomeGridGeometryTest{
+ @Test fun responsiveGridPreservesPhoneAndAdaptsWideWindows(){
+  assertEquals(4,HomeGridGeometry.responsiveColumns(390,4,45,true))
+  assertEquals(7,HomeGridGeometry.responsiveColumns(740,4,45,true))
+  assertEquals(10,HomeGridGeometry.responsiveColumns(1200,4,45,true))
+  assertEquals(4,HomeGridGeometry.responsiveColumns(1200,4,45,false))
+  assertEquals(7,HomeGridGeometry.responsiveColumns(600,7,64,true))
+  val p=HomeGridGeometry.plan(420,10,35,90,36)
+  assertEquals(36,p.slots);assertEquals(4,p.rows)
+ }
+ @Test fun compactDockAndDragShadow(){
+  assertEquals(400,HomeGridGeometry.dockWidth(1200,4,100,true))
+  assertEquals(390,HomeGridGeometry.dockWidth(390,4,100,true))
+  assertEquals(1200,HomeGridGeometry.dockWidth(1200,4,100,false))
+  assertEquals(77,HomeGridGeometry.shadowWidth(290,45,32))
+  assertEquals(45,HomeGridGeometry.shadowWidth(45,45,32))
+ }
  @Test fun tallWorkspaceUsesMoreThanFiveRows(){
   val p=HomeGridGeometry.plan(675,4,0,90,36)
   assertEquals(7,p.rows);assertEquals(28,p.slots)

@@ -79,3 +79,6 @@ Closed folders preview first four member icons, compact anchored expanding folde
 
 ## 0.26.0-alpha (candidate)
 Selectable launcher-wide icon shapes with squircle default, custom corners and optional legacy size normalisation; cached native adaptive/legacy icon rendering. Existing layout and widget behaviour unchanged. Device QA pending.
+
+## 0.27.0-alpha (candidate)
+Responsive wide-screen home and drawer columns, compact tablet dock, measured widget grid, compact drag preview with hidden source artwork, preserve visible page across rotation. Optional wide-screen adaptation; stored layout unchanged. Device QA pending.

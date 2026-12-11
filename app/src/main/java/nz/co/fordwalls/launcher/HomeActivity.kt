@@ -189,12 +189,18 @@ class HomeActivity : ComponentActivity() {
   restore()
   restoreDrawerOrder()
   state.goHome()
+  savedInstanceState?.let{saved->
+   state.page=saved.getInt("visiblePage",state.homePage).coerceIn(0,state.pages.lastIndex)
+   drawer=saved.getBoolean("drawerOpen",false);drawerTab=saved.getInt("drawerTab",0)
+  }
   pendingWidget=savedInstanceState?.getInt("pending",-1) ?: -1
   pendingPage=savedInstanceState?.getInt("pendingPage",0) ?: 0
   render();refreshApps()
  }
  override fun onSaveInstanceState(outState:Bundle) {
   outState.putInt("pending",pendingWidget); outState.putInt("pendingPage",pendingPage)
+  outState.putInt("visiblePage",if(dragging)dragOriginPage else state.page)
+  outState.putBoolean("drawerOpen",drawer&&!dragging);outState.putInt("drawerTab",drawerTab)
   super.onSaveInstanceState(outState)
  }
  override fun onStart() {
@@ -370,6 +376,9 @@ class HomeActivity : ComponentActivity() {
   return TileMetrics(dp(prefs.getInt("iconSize",45)),lineHeight,dp(4),dp(4),dp(3),dp(3)).also{tileMetrics=it}
  }
  private fun slotHeight()=metrics().height
+ private fun responsiveGridEnabled()=prefs.getBoolean("responsiveWideGrid",true)
+ private fun displayColumns(width:Int):Int=HomeGridGeometry.responsiveColumns((width/resources.displayMetrics.density).toInt(),state.columns,prefs.getInt("iconSize",45),responsiveGridEnabled())
+ private fun estimatedWorkspaceWidth()=(resources.displayMetrics.widthPixels-dp(20)).coerceAtLeast(1)
  private fun addSlot(parent:LinearLayout,v:View,height:Int=slotHeight()){
   parent.addView(v,LinearLayout.LayoutParams(0,height,1f).apply{setMargins(dp(3),dp(2),dp(3),dp(2))})
  }
@@ -650,7 +659,12 @@ class HomeActivity : ComponentActivity() {
    }
    super.onMeasure(widthMeasureSpec,heightMeasureSpec)
   }
+  fun setDragSource(hidden:Boolean){
+   val opacity=if(hidden)0f else 1f
+   icon.alpha=opacity;placeholder.alpha=opacity;folderIcon.alpha=opacity;name.alpha=opacity
+  }
   fun bind(key:String,fromDrawer:Boolean,dock:Boolean){
+   setDragSource(false)
    val m=metrics()
    val size=m.iconSize
    if(icon.layoutParams.width!=size||icon.layoutParams.height!=size){icon.layoutParams=LinearLayout.LayoutParams(size,size);placeholder.layoutParams=LinearLayout.LayoutParams(size,size);folderIcon.layoutParams=LinearLayout.LayoutParams(size,size)}
@@ -743,9 +757,11 @@ class HomeActivity : ComponentActivity() {
  }
  private fun startIconDrag(source:View,item:DragItem){
   if(dragging||state.locked)return
-  val w=source.width.coerceIn(1,dp(144));val h=source.height.coerceIn(1,dp(144))
+  val w=HomeGridGeometry.shadowWidth(source.width,metrics().iconSize,dp(48))
+  val h=minOf(source.height,metrics().height).coerceAtLeast(1)
   val bitmap=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
-  val canvas=Canvas(bitmap);canvas.scale(w.toFloat()/source.width.coerceAtLeast(1),h.toFloat()/source.height.coerceAtLeast(1));source.draw(canvas)
+  val canvas=Canvas(bitmap);canvas.translate(-(source.width-w)/2f,0f);source.draw(canvas)
+  (source as? IconTile)?.setDragSource(true)
   val shadow=ImageView(this).apply{setImageBitmap(bitmap);alpha=.88f;scaleType=ImageView.ScaleType.FIT_CENTER;layout(0,0,w,h)}
   if(item.folder!=null)closeFolder()
   dragItem=item;dragShadow=shadow;dragging=true;gestureAllowed=false;drawerDismissAllowed=false;cancelChild=true
@@ -960,6 +976,8 @@ class HomeActivity : ComponentActivity() {
    setOnLongClickListener{homeOptions();true}
    if(dragging)background=shape(Color.argb(28,128,186,255),12,line)
   }
+  val item=dragItem
+  if(dragging&&item!=null&&!item.fromDrawer&&item.folder==null&&item.key==key&&item.dock==dock&&(dock||item.page==state.page))(v as? IconTile)?.setDragSource(true)
   dropSlots.add(DropSlot(v,index,dock));return v
  }
  private fun grid(keys:List<String>,columns:Int,plan:HomeGridPlan):LinearLayout{
@@ -1013,23 +1031,24 @@ class HomeActivity : ComponentActivity() {
   fun fitGrid(viewport:Int,workspaceWidth:Int){
    if(drawer||homeScroll!==scroll||state.page!=currentPage||viewport<=0||workspaceWidth<=0||widgetGesture!=null)return
    val occupied=state.pages[currentPage]
-   val plan=HomeGridGeometry.plan(viewport,state.columns,occupied.size,slotHeight()+dp(2)*2,36)
+   val columns=displayColumns(workspaceWidth)
+   val plan=HomeGridGeometry.plan(viewport,columns,occupied.size,slotHeight()+dp(2)*2,36)
    if(plan==lastPlan&&workspaceWidth==lastWidth)return
    lastPlan=plan;lastWidth=workspaceWidth
    canvasHeight=plan.totalHeight
-   val snapGrid=WidgetGrid(workspaceWidth,state.columns,plan);widgetGrid=snapGrid
+   val snapGrid=WidgetGrid(workspaceWidth,columns,plan);widgetGrid=snapGrid
    canvas.layoutParams=FrameLayout.LayoutParams(-1,canvasHeight)
    highlight(null);dropSlots.removeAll{!it.dock};gridHolder.removeAllViews()
-   gridHolder.addView(grid(occupied,state.columns,plan),LinearLayout.LayoutParams(-1,plan.totalHeight))
+   gridHolder.addView(grid(occupied,columns,plan),LinearLayout.LayoutParams(-1,plan.totalHeight))
    val avoid=mutableListOf<WidgetBox>()
    var rowTop=0
    for(rowIndex in 0 until plan.rows){
     val rh=plan.rowHeight(rowIndex)
-    for(column in 0 until state.columns){
-     val i=rowIndex*state.columns+column
+    for(column in 0 until columns){
+     val i=rowIndex*columns+column
      if(!occupied.getOrNull(i).isNullOrBlank()){
-      val left=column*workspaceWidth/state.columns
-      val right=(column+1)*workspaceWidth/state.columns
+      val left=column*workspaceWidth/columns
+      val right=(column+1)*workspaceWidth/columns
       avoid.add(WidgetBox(left,rowTop,right-left,rh))
      }
     }
@@ -1086,7 +1105,17 @@ class HomeActivity : ComponentActivity() {
   val d=row().apply{background=null;setOnLongClickListener{homeOptions();true}}
   val dockSlots=maxOf(4,state.dock.size).coerceAtMost(7)
   for(i in 0 until dockSlots)addSlot(d,slotView(state.dock.getOrNull(i).orEmpty(),i,true))
-  root.addView(d,LinearLayout.LayoutParams(-1,slotHeight()+dp(2)*2))
+  val dockHolder=FrameLayout(this).apply{setOnLongClickListener{homeOptions();true}}
+  val dockParams=FrameLayout.LayoutParams(-1,-1,Gravity.CENTER)
+  dockHolder.addView(d,dockParams)
+  root.addView(dockHolder,LinearLayout.LayoutParams(-1,slotHeight()+dp(2)*2))
+  fun fitDock(width:Int){
+   if(width<=0)return
+   val target=HomeGridGeometry.dockWidth(width,dockSlots,dp(maxOf(100,prefs.getInt("iconSize",45)+36)),responsiveGridEnabled()&&width>=dp(600))
+   if(d.layoutParams.width!=target)d.layoutParams=FrameLayout.LayoutParams(target,-1,Gravity.CENTER)
+  }
+  dockHolder.addOnLayoutChangeListener{_,l,_,r,_,ol,_,or,_->if(r-l!=or-ol)fitDock(r-l)}
+  dockHolder.post{fitDock(dockHolder.width)}
  }
  private fun homeOptions(){
   if(drawer||dragging||widgetGesture!=null)return
@@ -1342,8 +1371,8 @@ class HomeActivity : ComponentActivity() {
  }
  private fun initialWidgetDimensions(info:android.appwidget.AppWidgetProviderInfo):Pair<Int,Int>{
   val areaWidth=widgetDp(homeScroll?.width?.takeIf{it>0} ?: (resources.displayMetrics.widthPixels-dp(20)).coerceAtLeast(1)).coerceIn(48,1000)
-  val cellWidth=areaWidth/state.columns
-  val cellHeight=widgetDp(slotHeight()+dp(2)*2)
+  val cellWidth=areaWidth/(widgetGrid?.let{it.xEdges.size-1} ?: displayColumns(homeScroll?.width?.takeIf{it>0} ?: estimatedWorkspaceWidth()))
+  val cellHeight=widgetGrid?.let{widgetDp(it.yEdges.last()/(it.yEdges.size-1))} ?: widgetDp(slotHeight()+dp(2)*2)
   val padding=AppWidgetHostView.getDefaultPaddingForWidget(this,info.provider,null)
   val minWidth=widgetDp(info.minWidth+padding.left+padding.right).coerceIn(48,1000)
   val minHeight=widgetDp(info.minHeight+padding.top+padding.bottom).coerceIn(48,1000)
@@ -1625,7 +1654,7 @@ class HomeActivity : ComponentActivity() {
   val groupControls=col();root.addView(groupControls)
   val empty=text("",14f).apply{visibility=View.GONE;setPadding(dp(8),dp(20),dp(8),dp(20))}
   root.addView(empty)
-  val grid=GridView(this).apply{numColumns=state.columns;verticalSpacing=dp(4);horizontalSpacing=dp(4);stretchMode=GridView.STRETCH_COLUMN_WIDTH}
+  val grid=GridView(this).apply{numColumns=displayColumns(estimatedWorkspaceWidth());verticalSpacing=dp(4);horizontalSpacing=dp(4);stretchMode=GridView.STRETCH_COLUMN_WIDTH}
   drawerGrid=grid
   root.addView(grid,LinearLayout.LayoutParams(-1,0,1f))
   var visible=listOf<App>()
@@ -1636,6 +1665,12 @@ class HomeActivity : ComponentActivity() {
    override fun getView(position:Int,convertView:View?,parent:ViewGroup):View=tile(getItem(position).key,true,recycled=convertView)
   }
   grid.adapter=adapter
+  grid.addOnLayoutChangeListener{_,l,_,r,_,ol,_,or,_->
+   if(r-l!=or-ol&&r>l){
+    val columns=displayColumns(r-l)
+    if(grid.numColumns!=columns){val first=grid.firstVisiblePosition;grid.numColumns=columns;grid.setSelection(first.coerceAtLeast(0))}
+   }
+  }
   fun populate(){
    val q=search.text.toString()
    val filtered=apps.filter{it.label.contains(q,true)}
@@ -1762,6 +1797,9 @@ class HomeActivity : ComponentActivity() {
    entry("widgets","Grid columns",state.columns.toString()+" columns"){
     if(state.locked){toast("Unlock the layout first");settings()}
     else AlertDialog.Builder(this).setTitle("Grid columns").setSingleChoiceItems((3..7).map{it.toString()}.toTypedArray(),state.columns-3){d,p->state.columns=p+3;save();render();d.dismiss();settings()}.setNegativeButton("Cancel",null).show()
+   }
+   toggle("widgets","Adaptive wide-screen grid","More columns and a compact dock on tablets and wide landscape screens",responsiveGridEnabled()){value->
+    val ok=preference("responsiveWideGrid",value);if(ok)render();ok
    }
    entry("resize","App icon size",prefs.getInt("iconSize",45).toString()+" dp • Home and drawer"){
     val sizes=listOf(36,40,45,50,56,64)
