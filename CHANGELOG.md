@@ -88,3 +88,6 @@ Read-only local Nova structured JSON layout and preferences preview, validated c
 
 ## 0.29.0-alpha (candidate)
 Read-only native Nova ZIP/SQLite backup preview with bounded private parsing, sparse-page mapping, explicit omissions and synthetic regression tests. No destructive import or preference changes.
+
+## 0.30.0-alpha (candidate)
+Confirmed Nova shortcut import, portable FW shortcut layout export/import, private verified pre-import undo, replacement guard for existing/pending widgets, strict component validation and unique package activity fallback. Appearance/widget migration remains unsupported.

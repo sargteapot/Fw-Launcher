@@ -62,6 +62,7 @@ class HomeActivity : ComponentActivity() {
  private val prefs by lazy { getSharedPreferences("fw", MODE_PRIVATE) }
  private val store by lazy { AtomicFile(File(filesDir,"layout.json")) }
  private val recoveryStore by lazy { AtomicFile(File(filesDir,"layout-recovery.json")) }
+ private val migrationUndo by lazy { AtomicFile(File(filesDir,"layout-before-import.json")) }
  private var lastCommitted:ByteArray?=null
  private val launcher by lazy { requireNotNull(getSystemService(LauncherApps::class.java)) }
  private val manager by lazy { AppWidgetManager.getInstance(this) }
@@ -1773,6 +1774,67 @@ class HomeActivity : ComponentActivity() {
    body.addView(detail("Original keeps the app's supplied icon. Other shapes may trim legacy artwork at the corners; transparent artwork stays transparent."))
   }
  }
+ private fun migrationAllowed()=PortableLayout.canReplace(state.locked,widgets.size,pendingWidget,recoveryNeeded)
+ private fun migrationBlocked(){
+  toast("Unlock the layout and remove or finish existing widgets before replacing shortcuts; recovery must be healthy.")
+ }
+ private fun confirmLayoutReplacement(value:LayoutSnapshot,description:String){
+  if(!migrationAllowed()){migrationBlocked();return}
+  val candidate=runCatching{PortableLayout.resolve(value,appsByKey.keys).first}.getOrElse{toast("Layout is not safe to import");return}
+  candidate.state.locked=false
+  candidate.state.goHome()
+  AlertDialog.Builder(this).setTitle("Replace home layout?")
+   .setMessage(description+"\n\nExisting pages, folders and dock will be replaced. A private undo copy will be saved first. Widgets and appearance preferences are not imported. Unavailable apps remain as placeholders.")
+   .setNegativeButton("Cancel",null).setPositiveButton("Import"){_,_->
+    if(!migrationAllowed()){migrationBlocked();return@setPositiveButton}
+    val before=runCatching{LayoutCodec.encode(snapshot()).also{PortableLayout.validate(LayoutCodec.decode(it))}}.getOrElse{toast("Current layout cannot be backed up");return@setPositiveButton}
+    if(runCatching{writeVerified(migrationUndo,before)}.isFailure){toast("Undo backup failed; import cancelled");return@setPositiveButton}
+    applySnapshot(candidate)
+    if(save()){drawer=false;state.goHome();toast("Layout imported. Undo is available in settings.")}
+    render()
+   }.show()
+ }
+ private fun undoLayoutImport(){
+  if(!migrationAllowed()){migrationBlocked();return}
+  val bytes=validBytes(migrationUndo)
+  if(bytes==null){toast("No verified import undo copy");return}
+  val previous=runCatching{LayoutCodec.decode(bytes).also{PortableLayout.validate(it)}}.getOrElse{toast("Undo copy is invalid");return}
+  AlertDialog.Builder(this).setTitle("Undo last layout import?")
+   .setMessage("Restore the previous home pages, dock and folders. Changes made since the import will be replaced.")
+   .setNegativeButton("Cancel",null).setPositiveButton("Restore"){_,_->
+    if(!migrationAllowed()){migrationBlocked();return@setPositiveButton}
+    applySnapshot(previous)
+    if(save()){migrationUndo.delete();drawer=false;toast("Previous layout restored")}
+    render()
+   }.show()
+ }
+ private fun chooseLayoutExport(){
+  if(recoveryNeeded){toast("Resolve layout recovery before exporting");return}
+  AlertDialog.Builder(this).setTitle("Export shortcuts and folders")
+   .setMessage("This portable file contains home pages, app positions, folders and dock. Widgets, wallpaper and appearance settings are not included.")
+   .setNegativeButton("Cancel",null).setPositiveButton("Choose file"){_,_->
+    runCatching{startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"fw-launcher-layout.json"),56)}.onFailure{toast("No document picker available")}
+   }.show()
+ }
+ private fun writeLayoutExport(uri:Uri){
+  if(recoveryNeeded){toast("Layout recovery required");return}
+  val bytes=runCatching{PortableLayout.encode(snapshot())}.getOrElse{toast("Cannot encode current layout");return}
+  if(appWorker.isShutdown)return
+  appWorker.execute{
+   val result=runCatching{contentResolver.openOutputStream(uri,"wt")?.use{it.write(bytes);it.flush()} ?: error("Cannot open output")}
+   runOnUiThread{if(!isDestroyed)toast(if(result.isSuccess)"Shortcut layout exported" else "Export failed")}
+  }
+ }
+ private fun showPortablePreview(value:LayoutSnapshot){
+  sheet("FW layout preview","Portable shortcuts and folders"){body,dialog->
+   val count=value.state.pages.sumOf{p->p.count{it.isNotBlank()}}
+   body.addView(heading("${value.state.pages.size} pages • $count home shortcuts",18f))
+   body.addView(detail("${value.folders.size} folders • ${value.state.dock.count{it.isNotBlank()}} dock shortcuts"))
+   body.addView(detail("Widgets and appearance settings are not part of this file."))
+   if(migrationAllowed())body.addView(button("Replace home layout"){dialog.dismiss();confirmLayoutReplacement(value,"Import this FW shortcut layout.")})
+   else body.addView(detail("Import blocked: unlock layout, finish/remove existing widgets and resolve storage recovery first."))
+  }
+ }
  private fun chooseNovaPreview(){
   runCatching{
    startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),55)
@@ -1788,6 +1850,7 @@ class HomeActivity : ComponentActivity() {
      output.toByteArray()
     } ?: error("Cannot read document")
     if(NovaArchive.isZip(bytes))NovaArchiveReader.read(bytes,cacheDir) else when(NovaImport.kind(bytes)){
+     "fw-shortcuts"->PortableLayout.decode(bytes)
      "home"->NovaImport.home(bytes)
      "preferences"->NovaImport.settings(bytes)
      else->error("Unsupported Nova JSON export")
@@ -1797,6 +1860,7 @@ class HomeActivity : ComponentActivity() {
     if(isDestroyed||isFinishing)return@runOnUiThread
     result.onSuccess{preview->
      when(preview){
+      is LayoutSnapshot->showPortablePreview(preview)
       is NovaArchive.Preview->showNovaHomePreview(preview.home,preview)
       is NovaImport.HomePreview->showNovaHomePreview(preview)
       is NovaImport.SettingsPreview->showNovaSettingsPreview(preview)
@@ -1807,7 +1871,7 @@ class HomeActivity : ComponentActivity() {
  }
  private fun showNovaHomePreview(p:NovaImport.HomePreview,archive:NovaArchive.Preview?=null){
   val s=p.layout.state
-  sheet("Nova layout preview","Read-only • no layout changes"){body,_->
+  sheet("Nova layout preview","Review before replacing shortcuts"){body,dialog->
    body.addView(heading("${s.pages.size} pages • ${s.columns} × ${p.rows} grid",18f))
    body.addView(detail(if(archive==null||archive.defaultKnown)"Default page: ${s.homePage+1}" else "Default page not identified; first page used in preview"))
    if(archive!=null){
@@ -1841,7 +1905,12 @@ class HomeActivity : ComponentActivity() {
     }
     body.addView(gap(7))
    }
-   body.addView(detail("Preview only. Applying a Nova layout will be enabled after FW backup and safe widget-aware restoration are implemented."))
+   body.addView(sectionLabel("IMPORT"))
+   body.addView(detail("This imports regular-grid shortcuts, folders and the first dock page only. Nova preferences and widgets are not restored."))
+   if(p.collisions>0)body.addView(detail("Import blocked because multiple shortcuts map to the same slot."))
+   else if(p.desktopItems+p.dockItems==0)body.addView(detail("No supported shortcuts found; import blocked."))
+   else if(!migrationAllowed())body.addView(detail("Import blocked: unlock layout, finish/remove existing widgets and resolve storage recovery first."))
+   else body.addView(button("Replace home layout"){dialog.dismiss();confirmLayoutReplacement(p.layout,"Import ${p.desktopItems} desktop and ${p.dockItems} dock items from Nova. Review omitted items and approximated positions above.")})
   }
  }
  private fun showNovaSettingsPreview(p:NovaImport.SettingsPreview){
@@ -1901,7 +1970,9 @@ class HomeActivity : ComponentActivity() {
     AlertDialog.Builder(this).setTitle("Clear frequent app history?").setMessage("This clears FW Launcher’s local launch counts only.").setNegativeButton("Cancel",null).setPositiveButton("Clear"){_,_->usage.edit().clear().apply();settings()}.show()
    }
    body.addView(sectionLabel("BACKUP & MIGRATION"))
-   entry("folder","Preview Nova import","Inspect a Nova backup archive or JSON file locally"){chooseNovaPreview()}
+   entry("folder","Import layout","Preview Nova archives, Nova JSON and FW shortcut files locally"){chooseNovaPreview()}
+   entry("folder","Export shortcut layout","Save pages, folders and dock to a portable JSON file"){chooseLayoutExport()}
+   if(validBytes(migrationUndo)!=null)entry("history","Undo last layout import","Restore the previous local shortcut arrangement"){undoLayoutImport()}
    body.addView(sectionLabel("SYSTEM & UPDATES"))
    toggle("refresh","Automatic update checks","Check for newer stable releases",prefs.getBoolean("autoCheck",true)){preference("autoCheck",it)}
    entry("refresh","Check launcher updates",if(updateMessage.isEmpty())"Check for stable releases" else updateMessage){checkUpdates(true)}
@@ -2035,6 +2106,7 @@ class HomeActivity : ComponentActivity() {
   super.onActivityResult(requestCode,resultCode,data)
   when(requestCode){52->if(resultCode==RESULT_OK)configureWidget()else cancelWidget();53->if(resultCode==RESULT_OK)finishWidget()else cancelWidget()
    55->if(resultCode==RESULT_OK)data?.data?.let{readNovaPreview(it)}
+   56->if(resultCode==RESULT_OK)data?.data?.let{writeLayoutExport(it)}
    54->if(resultCode==RESULT_OK)data?.data?.let{uri->
     runCatching{val intent=android.app.WallpaperManager.getInstance(this).getCropAndSetWallpaperIntent(uri);intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(intent)}.onFailure{toast("Could not open wallpaper editor")}
    }
