@@ -1773,6 +1773,81 @@ class HomeActivity : ComponentActivity() {
    body.addView(detail("Original keeps the app's supplied icon. Other shapes may trim legacy artwork at the corners; transparent artwork stays transparent."))
   }
  }
+ private fun chooseNovaPreview(){
+  runCatching{
+   startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE),55)
+  }.onFailure{toast("No document picker available")}
+ }
+ private fun readNovaPreview(uri:Uri){
+  if(appWorker.isShutdown)return
+  appWorker.execute{
+   val result=runCatching{
+    val bytes=contentResolver.openInputStream(uri)?.use{input->
+     val buffer=ByteArray(8192);val output=java.io.ByteArrayOutputStream()
+     while(true){val n=input.read(buffer);if(n<0)break;require(output.size()+n<=NovaImport.MAX_BYTES){"File too large"};output.write(buffer,0,n)}
+     output.toByteArray()
+    } ?: error("Cannot read document")
+    when(NovaImport.kind(bytes)){
+     "home"->NovaImport.home(bytes)
+     "preferences"->NovaImport.settings(bytes)
+     else->error("Unsupported Nova JSON export")
+    }
+   }
+   runOnUiThread{
+    if(isDestroyed||isFinishing)return@runOnUiThread
+    result.onSuccess{preview->
+     when(preview){
+      is NovaImport.HomePreview->showNovaHomePreview(preview)
+      is NovaImport.SettingsPreview->showNovaSettingsPreview(preview)
+     }
+    }.onFailure{toast("Cannot preview this Nova export. Check the file format and grid limits.")}
+   }
+  }
+ }
+ private fun showNovaHomePreview(p:NovaImport.HomePreview){
+  val s=p.layout.state
+  sheet("Nova layout preview","Read-only • no layout changes"){body,_->
+   body.addView(heading("${s.pages.size} pages • ${s.columns} × ${p.rows} grid",18f))
+   body.addView(detail("Default page: ${s.homePage+1}"))
+   body.addView(gap(8))
+   body.addView(detail("${p.desktopItems} home items • ${p.dockItems} dock items"))
+   body.addView(detail("${p.layout.folders.size} folders • ${p.memberCount} folder members"))
+   body.addView(sectionLabel("CONVERSION CHECK"))
+   body.addView(detail("${p.approximated} half-cell positions approximated; ${p.collisions} conflicting placements not mapped."))
+   body.addView(detail("${p.unnamedFolders} unnamed folders assigned unique temporary names."))
+   body.addView(detail("${p.skipped} unsupported items or members; ${p.unsupportedProfiles} non-personal profiles."))
+   if(p.dockPages>1||!p.dockEnabled)body.addView(detail("Multiple or disabled dock pages are not yet supported."))
+   val keys=(s.pages.flatten()+s.dock+p.layout.folders.values.flatten()).filter{it.isNotBlank()&&!it.startsWith("folder:")}.distinct()
+   if(appsByKey.isNotEmpty())body.addView(detail("${keys.count{it !in appsByKey}} unique app shortcuts not matched to installed activities (including changed activity names)."))
+   body.addView(sectionLabel("PAGE PREVIEW"))
+   for((index,slots) in s.pages.withIndex()){
+    body.addView(heading("Page "+(index+1)+(if(index==s.homePage)" • Default" else ""),15f))
+    for(group in slots.chunked(s.columns)){
+     val cells=row()
+     for(key in group){
+      val cell=TextView(this).apply{
+       text=if(key.isBlank())"·" else if(key.startsWith("folder:"))key.removePrefix("folder:") else appsByKey[key]?.label ?: key.substringBefore('/').substringAfterLast('.')
+       setTextColor(if(key.isBlank())muted else white);textSize=10f;gravity=Gravity.CENTER;maxLines=2;ellipsize=TextUtils.TruncateAt.END;background=shape(panel,8,line)
+      }
+      cells.addView(cell,LinearLayout.LayoutParams(0,dp(38),1f).apply{setMargins(dp(2),dp(2),dp(2),dp(2))})
+     }
+     body.addView(cells)
+    }
+    body.addView(gap(7))
+   }
+   body.addView(detail("Preview only. Applying a Nova layout will be enabled after FW backup and safe widget-aware restoration are implemented."))
+  }
+ }
+ private fun showNovaSettingsPreview(p:NovaImport.SettingsPreview){
+  sheet("Nova settings preview","Read-only • no preferences changed"){body,_->
+   body.addView(heading("${p.count} exported settings",18f))
+   for((group,count) in p.groups)body.addView(detail("$group • $count"))
+   body.addView(sectionLabel("POTENTIAL MAPPINGS"))
+   for((label,value) in p.candidates)body.addView(detail("$label: $value"))
+   body.addView(gap(8))
+   body.addView(detail("Values are shown as exported, not converted to FW units or applied. Unsupported settings will not be silently enabled."))
+  }
+ }
  private fun settings(){
   sheet("Launcher settings","Personalise your FW experience"){body,dialog->
    fun open(action:()->Unit){dialog.dismiss();action()}
@@ -1819,6 +1894,8 @@ class HomeActivity : ComponentActivity() {
    entry("history","Clear frequent app history","Reset your local usage counts"){
     AlertDialog.Builder(this).setTitle("Clear frequent app history?").setMessage("This clears FW Launcher’s local launch counts only.").setNegativeButton("Cancel",null).setPositiveButton("Clear"){_,_->usage.edit().clear().apply();settings()}.show()
    }
+   body.addView(sectionLabel("BACKUP & MIGRATION"))
+   entry("folder","Preview Nova import","Inspect a Nova home or settings JSON file locally"){chooseNovaPreview()}
    body.addView(sectionLabel("SYSTEM & UPDATES"))
    toggle("refresh","Automatic update checks","Check for newer stable releases",prefs.getBoolean("autoCheck",true)){preference("autoCheck",it)}
    entry("refresh","Check launcher updates",if(updateMessage.isEmpty())"Check for stable releases" else updateMessage){checkUpdates(true)}
@@ -1951,6 +2028,7 @@ class HomeActivity : ComponentActivity() {
  override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?){
   super.onActivityResult(requestCode,resultCode,data)
   when(requestCode){52->if(resultCode==RESULT_OK)configureWidget()else cancelWidget();53->if(resultCode==RESULT_OK)finishWidget()else cancelWidget()
+   55->if(resultCode==RESULT_OK)data?.data?.let{readNovaPreview(it)}
    54->if(resultCode==RESULT_OK)data?.data?.let{uri->
     runCatching{val intent=android.app.WallpaperManager.getInstance(this).getCropAndSetWallpaperIntent(uri);intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);startActivity(intent)}.onFailure{toast("Could not open wallpaper editor")}
    }

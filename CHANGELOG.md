@@ -82,3 +82,6 @@ Selectable launcher-wide icon shapes with squircle default, custom corners and o
 
 ## 0.27.0-alpha (candidate)
 Responsive wide-screen home and drawer columns, compact tablet dock, measured widget grid, compact drag preview with hidden source artwork, preserve visible page across rotation. Optional wide-screen adaptation; stored layout unchanged. Device QA pending.
+
+## 0.28.0-alpha (candidate)
+Read-only local Nova structured JSON layout and preferences preview, validated candidate mapping, explicit conversion warnings and synthetic regression tests. No destructive import, raw backup upload, additional permissions or dependencies.
