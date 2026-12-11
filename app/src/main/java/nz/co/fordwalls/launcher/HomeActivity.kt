@@ -1784,10 +1784,10 @@ class HomeActivity : ComponentActivity() {
    val result=runCatching{
     val bytes=contentResolver.openInputStream(uri)?.use{input->
      val buffer=ByteArray(8192);val output=java.io.ByteArrayOutputStream()
-     while(true){val n=input.read(buffer);if(n<0)break;require(output.size()+n<=NovaImport.MAX_BYTES){"File too large"};output.write(buffer,0,n)}
+     while(true){val n=input.read(buffer);if(n<0)break;require(output.size()+n<=NovaArchive.MAX_BYTES){"File too large"};output.write(buffer,0,n)}
      output.toByteArray()
     } ?: error("Cannot read document")
-    when(NovaImport.kind(bytes)){
+    if(NovaArchive.isZip(bytes))NovaArchiveReader.read(bytes,cacheDir) else when(NovaImport.kind(bytes)){
      "home"->NovaImport.home(bytes)
      "preferences"->NovaImport.settings(bytes)
      else->error("Unsupported Nova JSON export")
@@ -1797,6 +1797,7 @@ class HomeActivity : ComponentActivity() {
     if(isDestroyed||isFinishing)return@runOnUiThread
     result.onSuccess{preview->
      when(preview){
+      is NovaArchive.Preview->showNovaHomePreview(preview.home,preview)
       is NovaImport.HomePreview->showNovaHomePreview(preview)
       is NovaImport.SettingsPreview->showNovaSettingsPreview(preview)
      }
@@ -1804,11 +1805,16 @@ class HomeActivity : ComponentActivity() {
    }
   }
  }
- private fun showNovaHomePreview(p:NovaImport.HomePreview){
+ private fun showNovaHomePreview(p:NovaImport.HomePreview,archive:NovaArchive.Preview?=null){
   val s=p.layout.state
   sheet("Nova layout preview","Read-only • no layout changes"){body,_->
    body.addView(heading("${s.pages.size} pages • ${s.columns} × ${p.rows} grid",18f))
-   body.addView(detail("Default page: ${s.homePage+1}"))
+   body.addView(detail(if(archive==null||archive.defaultKnown)"Default page: ${s.homePage+1}" else "Default page not identified; first page used in preview"))
+   if(archive!=null){
+    body.addView(detail("Native archive • ${archive.preferenceCount} preferences • ${archive.drawerGroups} drawer folders"))
+    body.addView(detail("${archive.widgets} widget records and ${archive.specialShortcuts} special shortcuts are not imported yet."))
+    body.addView(detail("${archive.omittedRows} unsupported archive rows omitted; empty page order may be approximate."))
+   }
    body.addView(gap(8))
    body.addView(detail("${p.desktopItems} home items • ${p.dockItems} dock items"))
    body.addView(detail("${p.layout.folders.size} folders • ${p.memberCount} folder members"))
@@ -1821,7 +1827,7 @@ class HomeActivity : ComponentActivity() {
    if(appsByKey.isNotEmpty())body.addView(detail("${keys.count{it !in appsByKey}} unique app shortcuts not matched to installed activities (including changed activity names)."))
    body.addView(sectionLabel("PAGE PREVIEW"))
    for((index,slots) in s.pages.withIndex()){
-    body.addView(heading("Page "+(index+1)+(if(index==s.homePage)" • Default" else ""),15f))
+    body.addView(heading("Page "+(index+1)+(if(index==s.homePage&&(archive==null||archive.defaultKnown))" • Default" else ""),15f))
     for(group in slots.chunked(s.columns)){
      val cells=row()
      for(key in group){
@@ -1895,7 +1901,7 @@ class HomeActivity : ComponentActivity() {
     AlertDialog.Builder(this).setTitle("Clear frequent app history?").setMessage("This clears FW Launcher’s local launch counts only.").setNegativeButton("Cancel",null).setPositiveButton("Clear"){_,_->usage.edit().clear().apply();settings()}.show()
    }
    body.addView(sectionLabel("BACKUP & MIGRATION"))
-   entry("folder","Preview Nova import","Inspect a Nova home or settings JSON file locally"){chooseNovaPreview()}
+   entry("folder","Preview Nova import","Inspect a Nova backup archive or JSON file locally"){chooseNovaPreview()}
    body.addView(sectionLabel("SYSTEM & UPDATES"))
    toggle("refresh","Automatic update checks","Check for newer stable releases",prefs.getBoolean("autoCheck",true)){preference("autoCheck",it)}
    entry("refresh","Check launcher updates",if(updateMessage.isEmpty())"Check for stable releases" else updateMessage){checkUpdates(true)}

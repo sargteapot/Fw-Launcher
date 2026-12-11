@@ -85,3 +85,6 @@ Responsive wide-screen home and drawer columns, compact tablet dock, measured wi
 
 ## 0.28.0-alpha (candidate)
 Read-only local Nova structured JSON layout and preferences preview, validated candidate mapping, explicit conversion warnings and synthetic regression tests. No destructive import, raw backup upload, additional permissions or dependencies.
+
+## 0.29.0-alpha (candidate)
+Read-only native Nova ZIP/SQLite backup preview with bounded private parsing, sparse-page mapping, explicit omissions and synthetic regression tests. No destructive import or preference changes.
