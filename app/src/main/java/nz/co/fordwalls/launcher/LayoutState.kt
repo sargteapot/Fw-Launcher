@@ -7,11 +7,13 @@ data class LayoutState(
  var columns: Int = 4,
  var page: Int = 0,
  var locked: Boolean = false,
- var homePage: Int = 0
+ var homePage: Int = 0,
+ var fixedRows: Int = 0
 ) {
  fun normalize() {
   if (pages.isEmpty()) pages.add(mutableListOf())
   columns = columns.coerceIn(3, 7)
+  fixedRows = fixedRows.coerceIn(0, (36+columns-1)/columns)
   page = page.coerceIn(0, pages.lastIndex)
   homePage = homePage.coerceIn(0, pages.lastIndex)
  }

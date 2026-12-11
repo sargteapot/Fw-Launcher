@@ -91,3 +91,6 @@ Read-only native Nova ZIP/SQLite backup preview with bounded private parsing, sp
 
 ## 0.30.0-alpha (candidate)
 Confirmed Nova shortcut import, portable FW shortcut layout export/import, private verified pre-import undo, replacement guard for existing/pending widgets, strict component validation and unique package activity fallback. Appearance/widget migration remains unsupported.
+
+## 0.31.0-alpha (candidate)
+Preserve home columns and imported fixed rows across rotation; adaptive drawer only. Decode encoded Nova components. Larger configurable icons, optional dock labels, single-line labels and full-width tablet dock. Existing backup/undo retained.

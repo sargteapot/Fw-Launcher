@@ -26,7 +26,7 @@ internal object NovaImport {
   val dockEnabled=j.optBoolean("dockEnabled",true)
   val dockColumns=j.optInt("dockColumns",5);val dockPages=j.optInt("dockPages",1)
   require(dockColumns in 1..7&&dockPages in 1..12){"Unsupported dock dimensions"}
-  val state=LayoutState(MutableList(count){MutableList(columns*rows){""}},MutableList(dockColumns){""},columns,home,false,home)
+  val state=LayoutState(MutableList(count){MutableList(columns*rows){""}},MutableList(dockColumns){""},columns,home,false,home,rows)
   val folders=linkedMapOf<String,MutableList<String>>()
   val items=j.getJSONArray("items");require(items.length()<=512){"Too many items"}
   var desktop=0;var dock=0;var members=0;var approximated=0;var collisions=0;var unnamed=0;var skipped=0;var profiles=0

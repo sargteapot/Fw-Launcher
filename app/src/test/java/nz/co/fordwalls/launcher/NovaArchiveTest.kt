@@ -17,6 +17,13 @@ class NovaArchiveTest{
   assertEquals(1,p.specialShortcuts);assertEquals(7,p.drawerGroups);assertFalse(p.defaultKnown)
   assertEquals(2,p.home.approximated);assertEquals(1,p.home.memberCount)
  }
+ @Test fun percentEncodedActivityComponentIsDecodedOnce(){
+  val app=row(1,-100,0,0.0,0.0,0).copy(intent="#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;component=example.app/.Outer%24Inner;end")
+  val p=NovaArchive.convert(listOf(row(-1,null,0,0.0,0.0,-1,5.0,6.0),app),emptyMap(),0)
+  assertEquals("example.app/example.app.Outer\$Inner",p.home.layout.state.pages[0][0])
+  assertEquals(0,p.home.skipped)
+  assertEquals(6,p.home.layout.state.fixedRows)
+ }
  @Test fun zipExtractionRequiresExactDatabaseNameAndHeader(){
   fun archive(name:String,data:ByteArray):ByteArray{
    val out=ByteArrayOutputStream()

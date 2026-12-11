@@ -14,7 +14,7 @@ object LayoutCodec {
   val positions=JSONObject();snapshot.widgetPositions.forEach{(id,pos)->positions.put(id.toString(),JSONArray(listOf(pos.x,pos.y)))}
   val pages=JSONArray();s.pages.forEach{pages.put(JSONArray(it))}
   val widgets=JSONArray();snapshot.widgets.forEach{widgets.put(JSONArray(listOf(it.first,it.second)))}
-  return JSONObject().put("schema",2).put("columns",s.columns).put("page",s.page).put("homePage",s.homePage).put("locked",s.locked)
+  return JSONObject().put("schema",2).put("columns",s.columns).put("page",s.page).put("homePage",s.homePage).put("locked",s.locked).put("fixedRows",s.fixedRows)
    .put("pages",pages).put("dock",JSONArray(s.dock)).put("folders",f).put("widgets",widgets)
    .put("widgetHeights",h).put("widgetWidths",widths).put("widgetPositions",positions).put("borderlessWidgets",JSONArray(snapshot.borderlessWidgets.sorted())).toString().toByteArray(Charsets.UTF_8)
  }
@@ -27,7 +27,7 @@ object LayoutCodec {
    return MutableList(a.length()){i->(a.get(i) as String).also{require(it.length<=2048)}}
   }
   val p=j.getJSONArray("pages");require(p.length() in 1..12)
-  val s=LayoutState(MutableList(p.length()){strings(p.getJSONArray(it),36)},strings(j.getJSONArray("dock"),7),j.getInt("columns"),j.optInt("page"),j.optBoolean("locked"),if(schema==2)j.getInt("homePage") else 0)
+  val s=LayoutState(MutableList(p.length()){strings(p.getJSONArray(it),36)},strings(j.getJSONArray("dock"),7),j.getInt("columns"),j.optInt("page"),j.optBoolean("locked"),if(schema==2)j.getInt("homePage") else 0,j.optInt("fixedRows",0))
   require(s.columns in 3..7);s.normalize()
   val f=j.getJSONObject("folders");require(f.length()<=512)
   val folders=linkedMapOf<String,MutableList<String>>()

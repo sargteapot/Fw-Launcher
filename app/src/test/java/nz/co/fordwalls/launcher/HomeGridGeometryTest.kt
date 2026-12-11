@@ -18,6 +18,18 @@ class HomeGridGeometryTest{
   assertEquals(77,HomeGridGeometry.shadowWidth(290,45,32))
   assertEquals(45,HomeGridGeometry.shadowWidth(45,45,32))
  }
+ @Test fun fixedRowsAndColumnsRetainSlotGeometry(){
+  val portrait=HomeGridGeometry.plan(900,5,30,44,36,6)
+  val landscape=HomeGridGeometry.plan(400,5,30,44,36,6)
+  assertEquals(6,portrait.rows);assertEquals(6,landscape.rows)
+  assertEquals(30,portrait.slots);assertEquals(30,landscape.slots)
+  assertEquals(400,landscape.totalHeight)
+  val s=LayoutSnapshot(LayoutState(columns=5,fixedRows=6),mutableMapOf(),mutableListOf(),mutableMapOf())
+  assertEquals(6,LayoutCodec.decode(LayoutCodec.encode(s)).state.fixedRows)
+  val legacy=org.json.JSONObject(String(LayoutCodec.encode(s))).apply{remove("fixedRows")}
+  assertEquals(0,LayoutCodec.decode(legacy.toString().toByteArray()).state.fixedRows)
+  assertEquals(7,HomeGridGeometry.plan(400,5,35,44,36,6).rows)
+ }
  @Test fun tallWorkspaceUsesMoreThanFiveRows(){
   val p=HomeGridGeometry.plan(675,4,0,90,36)
   assertEquals(7,p.rows);assertEquals(28,p.slots)

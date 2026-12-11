@@ -46,7 +46,8 @@ internal object NovaArchive {
   if("action=android.intent.action.MAIN" !in fields||"category=android.intent.category.LAUNCHER" !in fields)return null
   val components=fields.filter{it.startsWith("component=")}
   if(components.size!=1)return null
-  return JSONObject().put("component",components.single().removePrefix("component=")).put("profile",if(r.profile==-1L)"personal" else "unknown")
+  val component=runCatching{java.net.URLDecoder.decode(components.single().removePrefix("component="),"UTF-8")}.getOrNull() ?: return null
+  return JSONObject().put("component",component).put("profile",if(r.profile==-1L)"personal" else "unknown")
  }
  fun convert(records:List<Record>,preferences:Map<String,String>,drawerGroups:Int):Preview{
   require(records.size<=2048&&records.map{it.id}.distinct().size==records.size)
