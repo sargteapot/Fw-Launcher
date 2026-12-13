@@ -18,6 +18,13 @@ internal object HomeShortcut {
   if(!packageValid(pkg)||id.isBlank()||id.length>900||id.any{it.isISOControl()})return null
   return ("pin:"+enc(pkg)+":"+enc(id)+":"+enc(clean(title).ifBlank{pkg})).takeIf{it.length<=2048}
  }
+ fun redditCommunity(url:String):String?=runCatching{
+  val uri=URI(url)
+  val host=uri.host?.lowercase(java.util.Locale.ROOT)
+  if(host !in setOf("reddit.com","www.reddit.com","old.reddit.com","new.reddit.com","m.reddit.com"))null
+  else Regex("^/r/([A-Za-z0-9_]{2,21})(?:/|$)").find(uri.path.orEmpty())?.groupValues?.get(1)
+ }.getOrNull()
+ fun suggestedTitle(url:String):String=redditCommunity(url)?.let{"r/"+it} ?: runCatching{URI(url).host.orEmpty().removePrefix("www.").take(100)}.getOrDefault("")
  fun web(url:String,title:String):String?{
   val link=url.trim()
   if(!webValid(link))return null
@@ -52,7 +59,9 @@ internal object HomeShortcut {
  fun isSpecial(key:String)=key.startsWith("pin:")||key.startsWith("web:")
  fun existing(s:LayoutSnapshot,key:String):Boolean{
   val item=parse(key) ?: return false
-  return (s.state.pages.flatten()+s.state.dock+s.folders.values.flatten()).any{
+  val placed=s.state.pages.flatten()+s.state.dock
+  val members=placed.filter{it.startsWith("folder:")}.distinct().flatMap{s.folders[it.removePrefix("folder:")].orEmpty()}
+  return (placed+members).any{
    val old=parse(it);old!=null&&old.kind==item.kind&&old.publisher==item.publisher&&old.target==item.target
   }
  }

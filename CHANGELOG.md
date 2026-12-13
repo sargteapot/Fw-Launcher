@@ -126,3 +126,7 @@ Android pinned shortcut confirmation and launch support; manual HTTP(S) website 
 ## 1.0.4-alpha (candidate)
 
 Recover missing Android-pinned shortcuts, accept shared web links with confirmation, and report last native pin request stage locally. Reddit native failure still requires device diagnosis.
+
+## 1.0.5-alpha (candidate)
+
+App-published shortcut picker, preserve existing pins, clipboard quick-add, better local website icon/title and clearer share action. Native Reddit request suppression remains unconfirmed.

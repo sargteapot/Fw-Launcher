@@ -281,7 +281,46 @@ class HomeActivity : ComponentActivity() {
   val url=HomeShortcut.sharedUrl(shared)
   if(url==null){toast("No single valid web link found; paste the link manually");addWebsite();return}
   val title=runCatching{incoming.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().take(100)}.getOrDefault("")
-  addWebsite(url,title)
+  addWebsite(url,HomeShortcut.redditCommunity(url)?.let{"r/"+it} ?: title.ifBlank{HomeShortcut.suggestedTitle(url)})
+ }
+ private fun publishedAppShortcuts(packageId:String){
+  if(!shortcutPlacementAllowed()){toast("Unlock the layout and finish current changes first");return}
+  if(!runCatching{launcher.hasShortcutHostPermission()}.getOrDefault(false)){toast("Set FW Launcher as your default home app first");return}
+  if(appWorker.isShutdown)return
+  appWorker.execute{
+   val result=runCatching{
+    val query=LauncherApps.ShortcutQuery().setPackage(packageId).setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED or LauncherApps.ShortcutQuery.FLAG_MATCH_DYNAMIC or LauncherApps.ShortcutQuery.FLAG_MATCH_MANIFEST)
+    launcher.getShortcuts(query,Process.myUserHandle()).orEmpty().filter{it.isEnabled&&it.userHandle==Process.myUserHandle()}
+     .mapNotNull{info->HomeShortcut.pinned(info.`package`,info.id,info.shortLabel?.toString().orEmpty())?.let{it to info.isPinned}}
+     .distinctBy{HomeShortcut.parse(it.first)?.target}.sortedBy{HomeShortcut.parse(it.first)?.title.orEmpty().lowercase()}
+   }
+   runOnUiThread{
+    if(isDestroyed||isFinishing)return@runOnUiThread
+    if(result.isFailure){toast("Could not read app shortcuts");return@runOnUiThread}
+    val choices=result.getOrThrow().filterNot{HomeShortcut.existing(snapshot(),it.first)}
+    sheet("App shortcuts","Add a shortcut published by this application"){body,dialog->
+     if(choices.isEmpty())body.addView(detail("No additional shortcuts are exposed by this app. Use its Share link or native Add to home screen option."))
+     choices.forEach{(key,pinned)->
+      body.addView(actionRow("plus",label(key),if(pinned)"Restore pinned shortcut" else "Pin app shortcut"){dialog.dismiss();confirmPublishedShortcut(key)})
+      body.addView(gap(5))
+     }
+    }
+   }
+  }
+ }
+ private fun confirmPublishedShortcut(key:String){
+  val item=HomeShortcut.parse(key) ?: return
+  AlertDialog.Builder(this).setTitle("Add to home screen?").setMessage(item.title)
+   .setNegativeButton("Cancel",null).setPositiveButton("Add"){_,_->
+    addHomeShortcut(key){
+     // Android pinShortcuts replaces the package's pin set. Preserve every existing pin.
+     val query=LauncherApps.ShortcutQuery().setPackage(item.publisher).setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+     val prior=launcher.getShortcuts(query,Process.myUserHandle()) ?: return@addHomeShortcut false
+     val ids=(prior.filter{it.isPinned}.map{it.id}+item.target).distinct()
+     launcher.pinShortcuts(item.publisher,ids,Process.myUserHandle())
+     true
+    }
+   }.show()
  }
  private fun recoverPinnedShortcuts(){
   if(!shortcutPlacementAllowed()){toast("Unlock the layout and finish current changes first");return}
@@ -323,6 +362,13 @@ class HomeActivity : ComponentActivity() {
    body.addView(detail("If an app's Add to home screen fails, use Share > FW Launcher, or copy its link and add it manually."))
   }
  }
+ private fun pasteWebsite(){
+  if(!shortcutPlacementAllowed()){toast("Unlock the layout first");return}
+  val text=runCatching{(getSystemService(Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager)?.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()}.getOrDefault("")
+  val link=HomeShortcut.sharedUrl(text)
+  if(link==null){toast("No web link in clipboard");addWebsite();return}
+  addWebsite(link,HomeShortcut.suggestedTitle(link))
+ }
  private fun addWebsite(initialUrl:String="",initialTitle:String=""){
   if(!shortcutPlacementAllowed()){toast("Unlock the layout and finish current changes first");return}
   val fields=col().apply{setPadding(dp(20),dp(6),dp(20),0)}
@@ -330,8 +376,10 @@ class HomeActivity : ComponentActivity() {
   val title=EditText(this).apply{hint="Shortcut name (optional)";setText(initialTitle);setSingleLine()}
   fields.addView(url);fields.addView(title)
   val dialog=AlertDialog.Builder(this).setTitle("Add website link").setView(fields).setNegativeButton("Cancel",null).setPositiveButton("Add",null).create()
+  if(initialUrl.isNotBlank()){fields.isFocusableInTouchMode=true;fields.requestFocus();dialog.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN)}
   dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
-   val key=HomeShortcut.web(url.text.toString(),title.text.toString())
+   val link=url.text.toString().trim()
+   val key=HomeShortcut.web(link,title.text.toString().ifBlank{HomeShortcut.suggestedTitle(link)})
    if(key==null){url.error="Enter a valid http or https address";return@setOnClickListener}
    dialog.dismiss();addHomeShortcut(key)
   }}
@@ -572,13 +620,27 @@ class HomeActivity : ComponentActivity() {
   iconGeneration++;iconCache.evictAll();iconWaiters.clear();render()
   return true
  }
+ private fun websiteIcon(title:String,pixels:Int,reddit:Boolean):Bitmap{
+  val bitmap=Bitmap.createBitmap(pixels,pixels,Bitmap.Config.ARGB_8888)
+  val canvas=Canvas(bitmap)
+  val paint=android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG)
+  paint.color=if(reddit)Color.rgb(255,69,0) else Color.rgb(28,78,132)
+  val size=pixels.toFloat()
+  canvas.drawRoundRect(0f,0f,size,size,size*.23f,size*.23f,paint)
+  paint.color=Color.WHITE;paint.textAlign=android.graphics.Paint.Align.CENTER
+  paint.typeface=Typeface.create("sans-serif-medium",Typeface.BOLD)
+  paint.textSize=size*.48f
+  val mark=if(reddit)"r/" else title.firstOrNull{it.isLetterOrDigit()}?.uppercaseChar()?.toString() ?: "↗"
+  canvas.drawText(mark,size/2f,size/2f-(paint.ascent()+paint.descent())/2f,paint)
+  return bitmap
+ }
  private fun bindIcon(view:ImageView,key:String){
   val previous=view.tag
   view.tag=key
   val app=appsByKey[key]
   val special=HomeShortcut.parse(key)
   if(app==null&&special==null){view.setImageDrawable(null);return}
-  if(special?.kind=="web"){view.setImageResource(android.R.drawable.ic_menu_view);return}
+
   val cached=iconCache.get(key)
   if(cached!=null){
    val current=view.drawable as? android.graphics.drawable.BitmapDrawable
@@ -595,7 +657,11 @@ class HomeActivity : ComponentActivity() {
   if(iconWorker.isShutdown)return
   iconWorker.execute{
    val bitmap=runCatching{
-    val drawable=if(special!=null){
+    val drawable=if(special?.kind=="web"){
+     val reddit=HomeShortcut.redditCommunity(special.target)!=null
+     val redditIcon=if(reddit)runCatching{packageManager.getApplicationIcon("com.reddit.frontpage")}.getOrNull() else null
+     redditIcon ?: android.graphics.drawable.BitmapDrawable(resources,websiteIcon(special.title,pixels,reddit))
+    }else if(special!=null){
      val query=LauncherApps.ShortcutQuery().setPackage(special.publisher).setShortcutIds(listOf(special.target)).setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
      val info=runCatching{launcher.getShortcuts(query,Process.myUserHandle())?.firstOrNull()}.getOrNull()
      (info?.let{runCatching{launcher.getShortcutIconDrawable(it,resources.displayMetrics.densityDpi)}.getOrNull()} ?: runCatching{packageManager.getApplicationIcon(special.publisher)}.getOrNull() ?: getDrawable(android.R.drawable.ic_menu_view))
@@ -1040,7 +1106,10 @@ class HomeActivity : ComponentActivity() {
     val list=if(dock)state.dock else state.pages[state.page]
     val index=list.indexOf(key);if(index>=0){list[index]="";save();render()}
    }
-   if(!key.startsWith("folder:")&&!HomeShortcut.isSpecial(key))entry("info","App info","Open Android application details"){appInfo(key)}
+   if(!key.startsWith("folder:")&&!HomeShortcut.isSpecial(key)){
+    ComponentName.unflattenFromString(key)?.let{component->entry("plus","App shortcuts","Find shortcuts provided by this app"){publishedAppShortcuts(component.packageName)}}
+    entry("info","App info","Open Android application details"){appInfo(key)}
+   }
    entry("widgets","Add widget","Personalise this home screen"){pickWidget()}
    entry("settings","Launcher settings","Configure your FW experience"){settings()}
   }
@@ -1123,6 +1192,7 @@ class HomeActivity : ComponentActivity() {
    entry("home","Add to home page","Pin to the current page"){add(false)}
    entry("plus","Add to dock","Keep this app available across pages"){add(true)}
    entry("folder","Add to folder","Organise your shortcuts"){addToFolder(key)}
+   ComponentName.unflattenFromString(key)?.let{component->entry("plus","App shortcuts","Find shortcuts provided by this app"){publishedAppShortcuts(component.packageName)}}
    entry("info","App info","Open Android application details"){appInfo(key)}
   }
  }
@@ -1342,6 +1412,8 @@ class HomeActivity : ComponentActivity() {
    body.addView(actionRow("apps","Add apps","Choose an app to pin or drag"){run{chooseApp()}})
    body.addView(gap(7))
    body.addView(actionRow("plus","Add website link","Paste an HTTP or HTTPS address"){run{addWebsite()}})
+   body.addView(gap(7))
+   body.addView(actionRow("plus","Paste link from clipboard","Create a shortcut from a copied web address"){run{pasteWebsite()}})
    body.addView(gap(7))
    body.addView(actionRow("widgets","Manage widgets","Resize on the grid or remove widgets"){run{manageWidgets()}})
    body.addView(gap(7))
