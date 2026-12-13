@@ -63,6 +63,7 @@ class HomeActivity : ComponentActivity() {
  private val store by lazy { AtomicFile(File(filesDir,"layout.json")) }
  private val recoveryStore by lazy { AtomicFile(File(filesDir,"layout-recovery.json")) }
  private val migrationUndo by lazy { AtomicFile(File(filesDir,"layout-before-import.json")) }
+ private val resetUndo by lazy { AtomicFile(File(filesDir,"layout-before-reset.json")) }
  private var lastCommitted:ByteArray?=null
  private val launcher by lazy { requireNotNull(getSystemService(LauncherApps::class.java)) }
  private val manager by lazy { AppWidgetManager.getInstance(this) }
@@ -1826,6 +1827,49 @@ class HomeActivity : ComponentActivity() {
    body.addView(detail("Original keeps the app's supplied icon. Other shapes may trim legacy artwork at the corners; transparent artwork stays transparent."))
   }
  }
+ private fun resetAllowed()=LayoutReset.allowed(state.locked,pendingWidget,recoveryNeeded,dragging||widgetGesture!=null)
+ private fun confirmLayoutReset(){
+  if(!resetAllowed()){toast("Unlock the layout and finish current changes before resetting");return}
+  if(LayoutReset.isEmpty(snapshot())){toast("Home layout is already empty");return}
+  AlertDialog.Builder(this).setTitle("Reset home layout?")
+   .setMessage("Clear all home pages, dock shortcuts, folders, widgets and Smart Home, leaving one empty home page. Installed apps, grid and appearance settings, launch history and existing export files stay unchanged. An undo copy saves shortcuts and folders only; widgets must be added again.")
+   .setNegativeButton("Cancel",null).setPositiveButton("Reset layout"){_,_->
+    if(!resetAllowed()){toast("Layout changed; reset cancelled");return@setPositiveButton}
+    val original=snapshot()
+    if(LayoutReset.isEmpty(original)){toast("Home layout is already empty");return@setPositiveButton}
+    val undo=runCatching{LayoutReset.shortcutBackup(original)}.getOrElse{toast("Could not create reset undo; nothing changed");return@setPositiveButton}
+    if(runCatching{writeVerified(resetUndo,undo)}.isFailure){toast("Could not save reset undo; nothing changed");return@setPositiveButton}
+    val ids=widgets.map{it.second}.distinct()
+    val empty=LayoutReset.empty(original)
+    closeFolder();endWidgetEditing();cancelWidgetReconnect();cancelWidgetRefreshes()
+    applySnapshot(empty)
+    if(save()){
+     drawer=false
+     val recoverySafe=lastCommitted?.let{validBytes(recoveryStore)?.contentEquals(it)}==true
+     var cleanupFailed=false
+     for(id in ids){
+      widgetViews.remove(id)?.let{(it.parent as? ViewGroup)?.removeView(it)}
+      widgetSizes.remove(id);widgetHostErrors.remove(id)
+      // Keep bindings if recovery still references the old layout.
+      if(recoverySafe)runCatching{host.deleteAppWidgetId(id)}.onFailure{cleanupFailed=true;android.util.Log.w("FWWidget","Reset widget cleanup failed",it)}
+     }
+     toast(if(ids.isNotEmpty()&&(!recoverySafe||cleanupFailed))"Layout reset; some widget bindings retained for safety" else "Home layout reset. Shortcut undo available.")
+    }
+    render()
+   }.show()
+ }
+ private fun undoLayoutReset(){
+  if(!migrationAllowed()){migrationBlocked();return}
+  val previous=runCatching{LayoutCodec.decode(requireNotNull(validBytes(resetUndo))).also{PortableLayout.validate(it)}}.getOrElse{toast("No valid reset undo copy");return}
+  AlertDialog.Builder(this).setTitle("Undo home layout reset?")
+   .setMessage("Restore the home pages, folders, dock and Smart Home from before the last reset. Current placements will be replaced. Removed widgets cannot be restored automatically.")
+   .setNegativeButton("Cancel",null).setPositiveButton("Restore"){_,_->
+    if(!migrationAllowed()){migrationBlocked();return@setPositiveButton}
+    applySnapshot(previous)
+    if(save()){resetUndo.delete();drawer=false;toast("Previous shortcuts restored")}
+    render()
+   }.show()
+ }
  private fun migrationAllowed()=PortableLayout.canReplace(state.locked,widgets.size,pendingWidget,recoveryNeeded)
  private fun migrationBlocked(){
   toast("Unlock the layout and remove or finish existing widgets before replacing shortcuts; recovery must be healthy.")
@@ -2053,6 +2097,8 @@ class HomeActivity : ComponentActivity() {
    entry("folder","Import layout","Preview Nova archives, Nova JSON and FW shortcut files locally"){chooseNovaPreview()}
    entry("folder","Export shortcut layout","Save pages, folders and dock to a portable JSON file"){chooseLayoutExport()}
    if(validBytes(migrationUndo)!=null)entry("history","Undo last layout import","Restore the previous local shortcut arrangement"){undoLayoutImport()}
+   entry("trash","Reset home layout","Clear all placements and start with an empty home screen"){confirmLayoutReset()}
+   if(validBytes(resetUndo)!=null)entry("history","Undo home layout reset","Restore shortcuts and folders from before reset"){undoLayoutReset()}
    body.addView(sectionLabel("SYSTEM & UPDATES"))
    toggle("refresh","Automatic update checks","Check for newer stable releases",prefs.getBoolean("autoCheck",true)){preference("autoCheck",it)}
    entry("refresh","Check launcher updates",if(updateMessage.isEmpty())"Check for stable releases" else updateMessage){checkUpdates(true)}

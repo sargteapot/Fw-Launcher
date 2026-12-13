@@ -100,3 +100,6 @@ Independent persistent dock capacity (five by default, one to seven configurable
 
 ## 0.33.0-alpha (candidate)
 Opt-in Smart Home with installed essentials and locally recorded frequent apps, manual preview/refresh, dedicated page and protective guards. No additional permissions.
+
+## 0.34.0-alpha (candidate)
+Confirmed placement reset with separate shortcut-only undo, preserved preferences and safe post-save widget ID cleanup.
