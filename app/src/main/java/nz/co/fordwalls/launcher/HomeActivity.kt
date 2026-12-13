@@ -1036,7 +1036,7 @@ class HomeActivity : ComponentActivity() {
   if(state.page==state.smartPage){
    val bar=row().apply{setPadding(dp(4),0,dp(4),dp(4))}
    bar.addView(heading("Smart Home",15f),LinearLayout.LayoutParams(0,-2,1f))
-   val refresh=button("Refresh"){smartHomeMenu()}.apply{isEnabled=!state.locked&&!dragging;contentDescription="Refresh smart home recommendations"}
+   val refresh=button("Refresh"){smartHomeMenu()}.apply{isEnabled=!state.locked&&!dragging&&!recoveryNeeded;contentDescription="Refresh smart home recommendations"}
    bar.addView(refresh,LinearLayout.LayoutParams(-2,dp(48)))
    root.addView(bar)
   }
@@ -1828,6 +1828,17 @@ class HomeActivity : ComponentActivity() {
   }
  }
  private fun resetAllowed()=LayoutReset.allowed(state.locked,pendingWidget,recoveryNeeded,dragging||widgetGesture!=null)
+ private fun resetRecoveryMenu(){
+  sheet("Reset & recovery","Layout maintenance only"){body,dialog->
+   body.addView(detail("Reset clears placements, not installed apps or your preferences. Existing exports and import undo remain available."))
+   body.addView(gap(8))
+   body.addView(actionRow("trash","Reset home layout","Clear all placements and start with an empty home screen"){dialog.dismiss();confirmLayoutReset()})
+   if(validBytes(resetUndo)!=null){
+    body.addView(gap(7))
+    body.addView(actionRow("history","Undo home layout reset","Restore shortcuts and folders from before reset"){dialog.dismiss();undoLayoutReset()})
+   }
+  }
+ }
  private fun confirmLayoutReset(){
   if(!resetAllowed()){toast("Unlock the layout and finish current changes before resetting");return}
   if(LayoutReset.isEmpty(snapshot())){toast("Home layout is already empty");return}
@@ -1870,7 +1881,7 @@ class HomeActivity : ComponentActivity() {
     render()
    }.show()
  }
- private fun migrationAllowed()=PortableLayout.canReplace(state.locked,widgets.size,pendingWidget,recoveryNeeded)
+ private fun migrationAllowed()=!dragging&&widgetGesture==null&&PortableLayout.canReplace(state.locked,widgets.size,pendingWidget,recoveryNeeded)
  private fun migrationBlocked(){
   toast("Unlock the layout and remove or finish existing widgets before replacing shortcuts; recovery must be healthy.")
  }
@@ -2097,8 +2108,7 @@ class HomeActivity : ComponentActivity() {
    entry("folder","Import layout","Preview Nova archives, Nova JSON and FW shortcut files locally"){chooseNovaPreview()}
    entry("folder","Export shortcut layout","Save pages, folders and dock to a portable JSON file"){chooseLayoutExport()}
    if(validBytes(migrationUndo)!=null)entry("history","Undo last layout import","Restore the previous local shortcut arrangement"){undoLayoutImport()}
-   entry("trash","Reset home layout","Clear all placements and start with an empty home screen"){confirmLayoutReset()}
-   if(validBytes(resetUndo)!=null)entry("history","Undo home layout reset","Restore shortcuts and folders from before reset"){undoLayoutReset()}
+   entry("settings","Reset & recovery","Layout reset and its separate undo copy"){resetRecoveryMenu()}
    body.addView(sectionLabel("SYSTEM & UPDATES"))
    toggle("refresh","Automatic update checks","Check for newer stable releases",prefs.getBoolean("autoCheck",true)){preference("autoCheck",it)}
    entry("refresh","Check launcher updates",if(updateMessage.isEmpty())"Check for stable releases" else updateMessage){checkUpdates(true)}

@@ -1,9 +1,9 @@
-name: Permanently signed launcher alpha
+name: Permanently signed launcher release
 on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Exact version tag for this alpha
+        description: Exact version tag (stable requires explicit approval in release-request.txt)
         required: true
         type: string
   push:
@@ -23,6 +23,7 @@ jobs:
     outputs:
       tag: ${{ steps.verify.outputs.tag }}
       apk: ${{ steps.verify.outputs.apk }}
+      channel: ${{ steps.request.outputs.channel }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v5
@@ -36,6 +37,7 @@ jobs:
         with:
           packages: 'platform-tools platforms;android-36 build-tools;35.0.0'
       - name: Check release request
+        id: request
         env:
           REQUEST_TAG: ${{ inputs.tag }}
           EVENT: ${{ github.event_name }}
@@ -44,12 +46,24 @@ jobs:
           set -euo pipefail
           code=$(sed -nE 's/^[[:space:]]*versionCode ([0-9]+)$/\1/p' app/build.gradle)
           version=$(sed -nE "s/^[[:space:]]*versionName '([^']+)'$/\1/p" app/build.gradle)
-          [[ "$code" =~ ^[1-9][0-9]*$ && "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-alpha([.][0-9]+)?$ ]]
+          [[ "$code" =~ ^[1-9][0-9]*$ ]]
+          if [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+-alpha([.][0-9]+)?$ ]]; then
+            channel=alpha
+            expected="v$version:$code"
+          elif [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            channel=stable
+            expected="v$version:$code:stable-approved"
+            # Stable releases must have their exact version and code explicitly approved in source.
+            test "$(cat .github/release-request.txt)" = "$expected"
+          else
+            echo "::error::Invalid release version"; exit 1
+          fi
           if [[ "$EVENT" = push ]]; then
-            test "$(cat .github/release-request.txt)" = "v$version:$code"
+            test "$(cat .github/release-request.txt)" = "$expected"
           else
             test "$REQUEST_TAG" = "v$version"
           fi
+          printf 'channel=%s\n' "$channel" >> "$GITHUB_OUTPUT"
       - name: Test and build unsigned release
         run: gradle --no-daemon :app:testDebugUnitTest :app:assembleRelease :app:lintRelease
       - name: Sign and verify permanent identity
@@ -111,17 +125,30 @@ jobs:
         with:
           name: fw-launcher-signed-candidate
           path: candidate
-      - name: Publish verified alpha (never overwrite)
+      - name: Publish verified release (never overwrite)
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ needs.signed.outputs.tag }}
           APK: ${{ needs.signed.outputs.apk }}
+          CHANNEL: ${{ needs.signed.outputs.channel }}
         shell: bash
         run: |
           set -euo pipefail
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-alpha([.][0-9]+)?$ && "$APK" =~ ^FW-Launcher-[1-9][0-9]*\.apk$ ]]
+          [[ "$APK" =~ ^FW-Launcher-[1-9][0-9]*\.apk$ ]]
+          if [[ "$CHANNEL" = alpha ]]; then
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+-alpha([.][0-9]+)?$ ]]
+          elif [[ "$CHANNEL" = stable ]]; then
+            [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          else
+            exit 1
+          fi
           (cd candidate && sha256sum -c "$APK.sha256")
           if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             echo "::error::Release already exists; bump version instead"; exit 1
           fi
-          gh release create "$TAG" "candidate/$APK" "candidate/$APK.sha256" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "FW Launcher $TAG" --notes "Permanently signed development alpha for device testing. Keep Nova installed and backed up. No verified production readiness, layout migration or automatic APK installation yet."
+          if [[ "$CHANNEL" = alpha ]]; then
+            gh release create "$TAG" "candidate/$APK" "candidate/$APK.sha256" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "FW Launcher $TAG" --notes "Permanently signed development alpha for device testing. Keep your current launcher and backups. Install via FW Hub or the verified APK."
+          else
+            gh release create "$TAG" "candidate/$APK" "candidate/$APK.sha256" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --draft --title "FW Launcher $TAG" --notes "Owner-approved stable release. Custom home pages, dock, folders, native widgets, adaptive drawer, icon shapes, Smart Home, Nova shortcut migration, FW shortcut export/import and confirmed reset with shortcut undo. Reset is available only in Settings > Backup & migration > Reset & recovery. Widget bindings and appearance preferences are not portable; Nova half-cell positions are approximated, unsupported items are reported. Keep an independent backup. Signed APK and SHA-256 checksum included. Installation is handled by FW Hub or Android; no silent installation. Automated checks passed; full device/provider compatibility is not guaranteed."
+            gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+          fi

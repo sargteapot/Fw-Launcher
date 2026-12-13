@@ -103,3 +103,10 @@ Opt-in Smart Home with installed essentials and locally recorded frequent apps, 
 
 ## 0.34.0-alpha (candidate)
 Confirmed placement reset with separate shortcut-only undo, preserved preferences and safe post-save widget ID cleanup.
+
+## 1.0.0 — first owner-approved stable edition
+
+- Consolidates the tested alpha feature set, with reset and reset undo nested exclusively in settings.
+- Preserves the permanent signing identity, package and upgrade-compatible version code.
+- Adds a combined placement/migration/reset regression test and explicit stable release gate.
+- Known limitations: shortcut-only portable backup; widget rebinding and full Nova preference/half-cell migration are not implemented. Device testing of latest features remains necessary.
