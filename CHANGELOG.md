@@ -110,3 +110,7 @@ Confirmed placement reset with separate shortcut-only undo, preserved preference
 - Preserves the permanent signing identity, package and upgrade-compatible version code.
 - Adds a combined placement/migration/reset regression test and explicit stable release gate.
 - Known limitations: shortcut-only portable backup; widget rebinding and full Nova preference/half-cell migration are not implemented. Device testing of latest features remains necessary.
+
+## 1.0.1-alpha (candidate)
+
+- Remove Smart Home's visible header and refresh button from the workspace. Setup and refresh are settings-only; existing layout and Smart Home behavior preserved.

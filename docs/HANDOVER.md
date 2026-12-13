@@ -1,6 +1,11 @@
 # FW Launcher live handover
 
-## CURRENT DEVELOPMENT — first stable edition, 13 December 2026
+## CURRENT DEVELOPMENT — post-stable UI correction, 13 December 2026
+
+- Verified v1.0.0 (code 35) CI 49058848373 and permanent signing/publication 49058848369 succeeded; GitHub release is published, not draft or prerelease, with FW-Launcher-35.apk and checksum. Owner requested Smart Home refresh hidden as well.
+- Candidate v1.0.1-alpha (code 36) removes entire Smart Home header/refresh bar from workspace and the Smart Home shortcut from the Personalise menu. Create or refresh only in Launcher settings > Home screen > Auto set up home / Refresh Smart Home. Existing explicit preview/confirmation, page marker, recommendations, ordinary-page detach, reset/recovery submenu and backups retained. No schema, permission, dependency, signing or other-app changes. Stable v1.0.0 remains immutable; patch alpha is not a new stable approval. Build/signing and device QA pending.
+
+## PREVIOUS DEVELOPMENT — first stable edition, 13 December 2026
 
 - Owner explicitly approved first stable release after sanity check and requested reset hidden in settings, not home. Verified 0.34.0-alpha signed run 49058303042 and Android CI 49058303093 completed successfully; signed APK and checksum published. Reset already had no home-screen entry; candidate v1.0.0 (code 35) now nests reset and its undo under Settings > Backup & migration > Reset & recovery. Smart Home retains only its refresh control. Migration also rejects active drag/widget gesture; refresh disabled during recovery. No layout schema, package, signing identity, app permissions, dependencies, Hub or other app changes.
 - Source sanity review covered layout persistence/recovery, widget cleanup after verified save, guarded migration/undo, Smart Home page protection/remapping, stable discovery, manifest and signing workflow. Added combined synthetic reset/export/Smart Home/dock/legacy test. Existing owner device feedback verifies FW shortcut export/import and undo, folder previews, widget resize improvements, tablet migration; not full device QA of recent features. Known limitations: Nova half-grid approximation, special shortcuts/drawer groups/widget migration incomplete, imported appearance settings preview only, widget bindings not portable; Smart Home uses FW-local launch history. Keep independent backup and Nova available while testing.

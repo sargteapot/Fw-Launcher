@@ -11,7 +11,7 @@ The first owner-approved stable edition is v1.0.0 (internal version code 35). Do
 - Configurable home pages, grid and persistent dock; portrait and landscape support.
 - Native Android widgets, folders with icon previews, icon shapes and configurable appearance.
 - Searchable application drawer, custom groups and local frequent-app counts.
-- Optional Smart Home with explicit refresh.
+- Optional Smart Home with explicit refresh. The upcoming patch hides its refresh control in launcher settings instead of the workspace.
 - Local Nova archive/JSON shortcut import, portable FW shortcut export/import and confirmed undo.
 - Layout reset under **Launcher settings > Backup & migration > Reset & recovery** only.
 

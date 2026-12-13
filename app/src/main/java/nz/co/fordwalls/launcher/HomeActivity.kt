@@ -1033,13 +1033,6 @@ class HomeActivity : ComponentActivity() {
   }
   root.requestApplyInsets()
   if(drawer){renderDrawer();return}
-  if(state.page==state.smartPage){
-   val bar=row().apply{setPadding(dp(4),0,dp(4),dp(4))}
-   bar.addView(heading("Smart Home",15f),LinearLayout.LayoutParams(0,-2,1f))
-   val refresh=button("Refresh"){smartHomeMenu()}.apply{isEnabled=!state.locked&&!dragging&&!recoveryNeeded;contentDescription="Refresh smart home recommendations"}
-   bar.addView(refresh,LinearLayout.LayoutParams(-2,dp(48)))
-   root.addView(bar)
-  }
   val canvas=FrameLayout(this).apply{background=null;setOnLongClickListener{homeOptions();true}}
   workspace=canvas
   val scroll=ScrollView(this).apply{background=null;isFillViewport=true;isVerticalScrollBarEnabled=false;overScrollMode=View.OVER_SCROLL_NEVER;addView(canvas,FrameLayout.LayoutParams(-1,-2))}
@@ -1183,8 +1176,6 @@ class HomeActivity : ComponentActivity() {
    body.addView(actionRow("home",if(state.page==state.homePage)"Main home screen" else "Set as main home",if(state.page==state.homePage)"This is your default page" else "Return here with the Home gesture"){
     run{if(state.locked)toast("Unlock the layout first")else{state.homePage=state.page;if(save())toast("Main home screen saved");render()}}
    })
-   body.addView(gap(7))
-   body.addView(actionRow("refresh",if(state.smartPage>=0)"Smart Home" else "Auto set up home","Preview essential and frequently used apps"){run{smartHomeMenu()}})
    body.addView(gap(7))
    body.addView(actionRow("plus","Add a page","More space for your apps"){run{addPage()}})
    body.addView(gap(7))
@@ -2049,8 +2040,8 @@ class HomeActivity : ComponentActivity() {
     val rm=requireNotNull(getSystemService(RoleManager::class.java))
     if(!rm.isRoleHeld(RoleManager.ROLE_HOME))startActivityForResult(rm.createRequestRoleIntent(RoleManager.ROLE_HOME),51) else startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
    }
-   entry("refresh",if(state.smartPage>=0)"Smart Home" else "Auto set up home","Create or refresh a page of essentials and most-used apps"){smartHomeMenu()}
-   if(state.smartPage>=0)entry("home","Keep Smart Home as ordinary page","Remove the refresh control without changing shortcuts"){
+   entry("refresh",if(state.smartPage>=0)"Refresh Smart Home" else "Auto set up home","Preview essential and most-used apps before filling your Smart Home page"){smartHomeMenu()}
+   if(state.smartPage>=0)entry("home","Keep Smart Home as ordinary page","Stop managing this page automatically without changing shortcuts"){
     if(state.locked)toast("Unlock the layout first")else{state.smartPage=-1;save();render()}
    }
    entry("plus","Add home page","Create another space for your apps"){addPage()}
