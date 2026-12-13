@@ -926,8 +926,10 @@ class HomeActivity : ComponentActivity() {
   }
  }
  private fun applyDrop(item:DragItem,slot:DropSlot,group:Boolean):Boolean{
+  val capacity=if(slot.dock)state.dockColumns else 36
+  if(slot.index !in 0 until capacity)return false
   val dest=if(slot.dock)state.dock else state.pages[state.page]
-  if(item.folder!=null)return LayoutHousekeeping.dropMember(snapshot(),item.folder,item.key,dest,slot.index,if(slot.dock)7 else 36,group)
+  if(item.folder!=null)return LayoutHousekeeping.dropMember(snapshot(),item.folder,item.key,dest,slot.index,capacity,group)
   val source=if(item.fromDrawer)null else if(item.dock)state.dock else state.pages.getOrNull(item.page)
   val sourceIndex=source?.indexOf(item.key) ?: -1
   if(!item.fromDrawer && sourceIndex<0)return false
@@ -1114,7 +1116,7 @@ class HomeActivity : ComponentActivity() {
   }
   scroll.post{if(homeScroll===scroll)fitGrid(scroll.height,scroll.width)}
   val d=row().apply{background=null;setOnLongClickListener{homeOptions();true}}
-  val dockSlots=maxOf(4,state.dock.size).coerceAtMost(7)
+  val dockSlots=state.dockColumns
   for(i in 0 until dockSlots)addSlot(d,slotView(state.dock.getOrNull(i).orEmpty(),i,true),dockHeight())
   val dockHolder=FrameLayout(this).apply{setOnLongClickListener{homeOptions();true}}
   val dockParams=FrameLayout.LayoutParams(-1,-1,Gravity.CENTER)
@@ -1839,7 +1841,7 @@ class HomeActivity : ComponentActivity() {
   sheet("FW layout preview","Portable shortcuts and folders"){body,dialog->
    val count=value.state.pages.sumOf{p->p.count{it.isNotBlank()}}
    body.addView(heading("${value.state.pages.size} pages • $count home shortcuts",18f))
-   body.addView(detail("${value.folders.size} folders • ${value.state.dock.count{it.isNotBlank()}} dock shortcuts"))
+   body.addView(detail("${value.folders.size} folders • ${value.state.dock.count{it.isNotBlank()}} dock shortcuts • ${value.state.dockColumns} slots"))
    body.addView(detail("Widgets and appearance settings are not part of this file."))
    if(migrationAllowed())body.addView(button("Replace home layout"){dialog.dismiss();confirmLayoutReplacement(value,"Import this FW shortcut layout.")})
    else body.addView(detail("Import blocked: unlock layout, finish/remove existing widgets and resolve storage recovery first."))
@@ -1969,8 +1971,21 @@ class HomeActivity : ComponentActivity() {
    toggle("widgets","Adaptive drawer columns","More app drawer columns on wide screens; home positions stay fixed",responsiveGridEnabled()){value->
     val ok=preference("responsiveWideGrid",value);if(ok)render();ok
    }
+   body.addView(sectionLabel("DOCK"))
+   entry("apps","Dock slots",state.dockColumns.toString()+" shortcuts across all home pages"){
+    if(state.locked){toast("Unlock the layout first");settings()}
+    else{
+     val sizes=(1..7).toList()
+     AlertDialog.Builder(this).setTitle("Dock slots").setSingleChoiceItems(sizes.map{it.toString()}.toTypedArray(),state.dockColumns-1){dialog,index->
+      if(!state.resizeDock(sizes[index])){toast("Move or remove shortcuts outside the new dock size first")}
+      else if(save()){toast("Dock size saved");render();dialog.dismiss();settings()}
+      else{render();dialog.dismiss();settings()}
+     }.setNegativeButton("Cancel",null).show()
+    }
+   }
    toggle("resize","Compact tablet dock","Off spreads the dock across the full screen",prefs.getBoolean("compactWideDock",true)){value->val ok=preference("compactWideDock",value);if(ok)render();ok}
    toggle("apps","Dock labels","Show app names under dock icons",dockLabels()){value->val ok=preference("dockLabels",value);if(ok)render();ok}
+   body.addView(sectionLabel("ICON APPEARANCE"))
    toggle("apps","Single-line labels","Use one line of text beneath app icons",singleLineLabels()){value->val ok=preference("singleLineLabels",value);if(ok)render();ok}
    entry("resize","App icon size",iconSizeDp().toString()+" dp • Home and drawer"){
     val sizes=listOf(36,40,45,50,56,64,72,80)

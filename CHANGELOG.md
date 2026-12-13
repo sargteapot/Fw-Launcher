@@ -94,3 +94,6 @@ Confirmed Nova shortcut import, portable FW shortcut layout export/import, priva
 
 ## 0.31.0-alpha (candidate)
 Preserve home columns and imported fixed rows across rotation; adaptive drawer only. Decode encoded Nova components. Larger configurable icons, optional dock labels, single-line labels and full-width tablet dock. Existing backup/undo retained.
+
+## 0.32.0-alpha (candidate)
+Independent persistent dock capacity (five by default, one to seven configurable), safe resizing, preserved imported docks and portable layout roundtrip.
