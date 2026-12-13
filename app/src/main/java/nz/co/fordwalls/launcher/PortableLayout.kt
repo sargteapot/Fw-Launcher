@@ -26,6 +26,7 @@ internal object PortableLayout {
  fun validate(value:LayoutSnapshot){
   require(value.widgets.isEmpty()&&value.widgetHeights.isEmpty()&&value.widgetWidths.isEmpty()&&value.widgetPositions.isEmpty()&&value.borderlessWidgets.isEmpty())
   fun app(key:String):Boolean{
+   if(HomeShortcut.isSpecial(key))return HomeShortcut.parse(key)!=null
    val slash=key.indexOf('/')
    return key.length in 3..1024&&slash>0&&slash<key.lastIndex&&key.indexOf('/',slash+1)<0&&
     key.substring(0,slash).matches(Regex("[A-Za-z0-9_]+(\\.[A-Za-z0-9_]+)*"))&&key.substring(slash+1).matches(Regex("[A-Za-z0-9_.$]+"))
@@ -43,7 +44,7 @@ internal object PortableLayout {
   val packages=installed.groupBy{it.substringBefore('/')}
   var changed=0
   fun resolveKey(key:String):String{
-   if(key.isBlank()||key.startsWith("folder:")||key in installed)return key
+   if(key.isBlank()||key.startsWith("folder:")||HomeShortcut.isSpecial(key)||key in installed)return key
    val match=packages[key.substringBefore('/')]?.singleOrNull() ?: return key
    changed++;return match
   }

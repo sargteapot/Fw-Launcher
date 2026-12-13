@@ -198,6 +198,7 @@ class HomeActivity : ComponentActivity() {
   pendingWidget=savedInstanceState?.getInt("pending",-1) ?: -1
   pendingPage=savedInstanceState?.getInt("pendingPage",0) ?: 0
   render();refreshApps()
+  if(intent?.action==LauncherApps.ACTION_CONFIRM_PIN_SHORTCUT)handlePinRequest(intent)
  }
  override fun onSaveInstanceState(outState:Bundle) {
   outState.putInt("pending",pendingWidget); outState.putInt("pendingPage",pendingPage)
@@ -223,7 +224,57 @@ class HomeActivity : ComponentActivity() {
   if(drawer&&drawerTab==1)drawerRefresh?.invoke()
   if(prefs.getBoolean("autoCheck",true) && System.currentTimeMillis()-prefs.getLong("lastCheck",0)>86400000L) checkUpdates(false)
  }
- override fun onNewIntent(intent:Intent) { super.onNewIntent(intent);closeFolder();endWidgetEditing();if(dragging)finishDrag(false);val changed=drawer||state.page!=state.homePage;drawer=false;state.goHome();if(changed)render() }
+ override fun onNewIntent(intent:Intent) {
+  super.onNewIntent(intent);closeFolder();endWidgetEditing();if(dragging)finishDrag(false)
+  if(intent.action==LauncherApps.ACTION_CONFIRM_PIN_SHORTCUT){setIntent(intent);handlePinRequest(intent);return}
+  val changed=drawer||state.page!=state.homePage;drawer=false;state.goHome();if(changed)render()
+ }
+ private fun shortcutPlacementAllowed()=!state.locked&&!recoveryNeeded&&!dragging&&widgetGesture==null&&pendingWidget<0
+ private fun addHomeShortcut(key:String,accept:(()->Boolean)?=null){
+  if(!shortcutPlacementAllowed()){toast("Unlock the layout and finish current changes first");return}
+  if(HomeShortcut.existing(snapshot(),key)){
+   if(accept==null)toast("Link already on your layout")
+   else toast(if(runCatching{accept()}.getOrDefault(false))"Shortcut already on your layout" else "Shortcut request expired; try again")
+   return
+  }
+  val before=LayoutCodec.encode(snapshot())
+  if(!HomeShortcut.place(snapshot(),key)){toast("No suitable home screen space");return}
+  if(!save()){render();return}
+  if(accept!=null&&!runCatching{accept()}.getOrDefault(false)){
+   applySnapshot(LayoutCodec.decode(before));save();render();toast("Shortcut request failed or expired; try again");return
+  }
+  drawer=false;render();toast("Shortcut added to home")
+ }
+ private fun handlePinRequest(intent:Intent){
+  // Only Android's validated, user-specific request is accepted, never an incoming raw Intent.
+  val request=runCatching{launcher.getPinItemRequest(intent)}.getOrNull() ?: return
+  val info=runCatching{
+   require(request.requestType==LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT&&request.isValid&&launcher.hasShortcutHostPermission())
+   requireNotNull(request.shortcutInfo).also{require(it.userHandle==Process.myUserHandle())}
+  }.getOrNull() ?: return
+  if(!shortcutPlacementAllowed()){toast("Unlock the layout before adding shortcuts");return}
+  val key=HomeShortcut.pinned(info.`package`,info.id,info.shortLabel?.toString().orEmpty()) ?: run{toast("Unsupported shortcut");return}
+  val appName=runCatching{packageManager.getApplicationLabel(packageManager.getApplicationInfo(info.`package`,0)).toString()}.getOrDefault(info.`package`)
+  AlertDialog.Builder(this).setTitle("Add to home screen?")
+   .setMessage(label(key)+"\nFrom "+appName+"\n\nAdd this shortcut to FW Launcher?")
+   .setNegativeButton("Cancel"){_,_->setIntent(Intent(Intent.ACTION_MAIN))}
+   .setPositiveButton("Add"){_,_->setIntent(Intent(Intent.ACTION_MAIN));addHomeShortcut(key){request.isValid&&request.accept()}}
+   .setOnCancelListener{setIntent(Intent(Intent.ACTION_MAIN))}.show()
+ }
+ private fun addWebsite(){
+  if(!shortcutPlacementAllowed()){toast("Unlock the layout and finish current changes first");return}
+  val fields=col().apply{setPadding(dp(20),dp(6),dp(20),0)}
+  val url=EditText(this).apply{hint="https://example.com";setSingleLine();inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI}
+  val title=EditText(this).apply{hint="Shortcut name (optional)";setSingleLine()}
+  fields.addView(url);fields.addView(title)
+  val dialog=AlertDialog.Builder(this).setTitle("Add website link").setView(fields).setNegativeButton("Cancel",null).setPositiveButton("Add",null).create()
+  dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+   val key=HomeShortcut.web(url.text.toString(),title.text.toString())
+   if(key==null){url.error="Enter a valid http or https address";return@setOnClickListener}
+   dialog.dismiss();addHomeShortcut(key)
+  }}
+  dialog.show()
+ }
  private fun openDrawer(){endWidgetEditing();drawer=true;drawerTab=0;randomOrder=apps.map{it.key}.shuffled();render()}
  private fun drawerSwipeStartsAtTop(event:MotionEvent):Boolean{
   val grid=drawerGrid ?: return false
@@ -434,7 +485,9 @@ class HomeActivity : ComponentActivity() {
   val previous=view.tag
   view.tag=key
   val app=appsByKey[key]
-  if(app==null){view.setImageDrawable(null);return}
+  val special=HomeShortcut.parse(key)
+  if(app==null&&special==null){view.setImageDrawable(null);return}
+  if(special?.kind=="web"){view.setImageResource(android.R.drawable.ic_menu_view);return}
   val cached=iconCache.get(key)
   if(cached!=null){
    val current=view.drawable as? android.graphics.drawable.BitmapDrawable
@@ -451,8 +504,12 @@ class HomeActivity : ComponentActivity() {
   if(iconWorker.isShutdown)return
   iconWorker.execute{
    val bitmap=runCatching{
-    val drawable=packageManager.getActivityIcon(app.component)
-    IconRenderer.render(drawable,pixels,appearance)
+    val drawable=if(special!=null){
+     val query=LauncherApps.ShortcutQuery().setPackage(special.publisher).setShortcutIds(listOf(special.target)).setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+     val info=runCatching{launcher.getShortcuts(query,Process.myUserHandle())?.firstOrNull()}.getOrNull()
+     (info?.let{runCatching{launcher.getShortcutIconDrawable(it,resources.displayMetrics.densityDpi)}.getOrNull()} ?: runCatching{packageManager.getApplicationIcon(special.publisher)}.getOrNull() ?: getDrawable(android.R.drawable.ic_menu_view))
+    }else packageManager.getActivityIcon(requireNotNull(app).component)
+    IconRenderer.render(requireNotNull(drawable),pixels,appearance)
    }.getOrNull()
    runOnUiThread{
     if(isDestroyed||generation!=iconGeneration)return@runOnUiThread
@@ -536,6 +593,13 @@ class HomeActivity : ComponentActivity() {
  private fun launch(key:String) {
   if(key.startsWith("folder:")){
    openFolder(key.removePrefix("folder:"));return
+  }
+  val special=HomeShortcut.parse(key)
+  if(special!=null){
+   runCatching{
+    if(special.kind=="pin")launcher.startShortcut(special.publisher,special.target,null,null,Process.myUserHandle())
+    else startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(special.target)).addCategory(Intent.CATEGORY_BROWSABLE))
+   }.onFailure{toast("Shortcut unavailable; add it again from its app or browser")};return
   }
   val c=ComponentName.unflattenFromString(key) ?: return
   runCatching { launcher.startMainActivity(c,Process.myUserHandle(),null,null) }.onSuccess{val p=c.packageName;usage.edit().putLong(p,(usage.getLong(p,0L)+1).coerceAtMost(1000000000L)).apply()}.onFailure{toast("Application unavailable")}
@@ -632,7 +696,7 @@ class HomeActivity : ComponentActivity() {
   }}
   dialog.show()
  }
- private fun label(key:String)=if(key.startsWith("folder:")) key.removePrefix("folder:") else appsByKey[key]?.label ?: "Unavailable"
+ private fun label(key:String)=if(key.startsWith("folder:")) key.removePrefix("folder:") else HomeShortcut.parse(key)?.title ?: appsByKey[key]?.label ?: "Unavailable"
  private inner class IconTile:LinearLayout(this@HomeActivity){
   private val icon=ImageView(this@HomeActivity).apply{scaleType=ImageView.ScaleType.FIT_CENTER}
   private val placeholder=text("?",32f)
@@ -682,7 +746,7 @@ class HomeActivity : ComponentActivity() {
    if(name.layoutParams.height!=labelHeight)name.layoutParams=LinearLayout.LayoutParams(-1,labelHeight)
    gravity=(if(!fromDrawer&&!dock&&state.fixedRows>0)Gravity.CENTER_VERTICAL else Gravity.TOP) or Gravity.CENTER_HORIZONTAL
    if(fromDrawer&&(layoutParams?.height!=m.height))layoutParams=AbsListView.LayoutParams(-1,m.height)
-   val known=appsByKey.containsKey(key)
+   val known=appsByKey.containsKey(key)||HomeShortcut.parse(key)!=null
    icon.visibility=if(known)View.VISIBLE else View.GONE
    val isFolder=key.startsWith("folder:")
    placeholder.visibility=if(known||isFolder)View.GONE else View.VISIBLE
@@ -692,7 +756,7 @@ class HomeActivity : ComponentActivity() {
     val member=preview.getOrNull(i)
     image.visibility=if(member==null)View.INVISIBLE else View.VISIBLE
     bindIcon(image,member.orEmpty())
-    if(member!=null&&member !in appsByKey)image.setImageResource(android.R.drawable.ic_menu_help)
+    if(member!=null&&member !in appsByKey&&HomeShortcut.parse(member)==null)image.setImageResource(android.R.drawable.ic_menu_help)
    }
    placeholder.text="?"
    bindIcon(icon,key)
@@ -884,7 +948,7 @@ class HomeActivity : ComponentActivity() {
     val list=if(dock)state.dock else state.pages[state.page]
     val index=list.indexOf(key);if(index>=0){list[index]="";save();render()}
    }
-   if(!key.startsWith("folder:"))entry("info","App info","Open Android application details"){appInfo(key)}
+   if(!key.startsWith("folder:")&&!HomeShortcut.isSpecial(key))entry("info","App info","Open Android application details"){appInfo(key)}
    entry("widgets","Add widget","Personalise this home screen"){pickWidget()}
    entry("settings","Launcher settings","Configure your FW experience"){settings()}
   }
@@ -1136,7 +1200,7 @@ class HomeActivity : ComponentActivity() {
   if(state.locked||recoveryNeeded||dragging||widgetGesture!=null||pendingWidget>=0){toast("Unlock the layout and finish any current changes first");return}
   if(apps.isEmpty()||scanRunning||appListDirty){toast("Applications are still loading. Try again shortly.");refreshApps();return}
   val target=SmartHome.target(snapshot())
-  if(target==null){toast("Smart Home unavailable: page limit reached, or its page contains a folder or widget");return}
+  if(target==null){toast("Smart Home unavailable: page limit reached, or its page contains a folder, saved link or widget");return}
   val refreshing=state.smartPage>=0
   val launchCounts=usage.all
   val capacity=minOf(36,state.columns*(if(state.fixedRows>0)minOf(3,state.fixedRows)else 3))
@@ -1182,6 +1246,8 @@ class HomeActivity : ComponentActivity() {
    body.addView(actionRow("sort","Manage pages","Reorder or remove empty pages"){run{managePages()}})
    body.addView(gap(7))
    body.addView(actionRow("apps","Add apps","Choose an app to pin or drag"){run{chooseApp()}})
+   body.addView(gap(7))
+   body.addView(actionRow("plus","Add website link","Paste an HTTP or HTTPS address"){run{addWebsite()}})
    body.addView(gap(7))
    body.addView(actionRow("widgets","Manage widgets","Resize on the grid or remove widgets"){run{manageWidgets()}})
    body.addView(gap(7))
@@ -1909,7 +1975,7 @@ class HomeActivity : ComponentActivity() {
  private fun chooseLayoutExport(){
   if(recoveryNeeded){toast("Resolve layout recovery before exporting");return}
   AlertDialog.Builder(this).setTitle("Export shortcuts and folders")
-   .setMessage("This portable file contains home pages, app positions, folders and dock. Widgets, wallpaper and appearance settings are not included.")
+   .setMessage("This portable file contains home pages, app positions, folders and dock. Widgets, wallpaper and appearance settings are not included. Website addresses are included; app-issued pinned shortcuts may need to be added again on another device.")
    .setNegativeButton("Cancel",null).setPositiveButton("Choose file"){_,_->
     runCatching{startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).setType("application/json").addCategory(Intent.CATEGORY_OPENABLE).putExtra(Intent.EXTRA_TITLE,"fw-launcher-layout.json"),56)}.onFailure{toast("No document picker available")}
    }.show()
@@ -1928,7 +1994,7 @@ class HomeActivity : ComponentActivity() {
    val count=value.state.pages.sumOf{p->p.count{it.isNotBlank()}}
    body.addView(heading("${value.state.pages.size} pages • $count home shortcuts",18f))
    body.addView(detail("${value.folders.size} folders • ${value.state.dock.count{it.isNotBlank()}} dock shortcuts • ${value.state.dockColumns} slots"))
-   body.addView(detail("Widgets and appearance settings are not part of this file."))
+   body.addView(detail("Widgets and appearance settings are not part of this file. App-issued pinned shortcuts may need to be added again on another device."))
    if(migrationAllowed())body.addView(button("Replace home layout"){dialog.dismiss();confirmLayoutReplacement(value,"Import this FW shortcut layout.")})
    else body.addView(detail("Import blocked: unlock layout, finish/remove existing widgets and resolve storage recovery first."))
   }
@@ -2044,6 +2110,7 @@ class HomeActivity : ComponentActivity() {
    if(state.smartPage>=0)entry("home","Keep Smart Home as ordinary page","Stop managing this page automatically without changing shortcuts"){
     if(state.locked)toast("Unlock the layout first")else{state.smartPage=-1;save();render()}
    }
+   entry("plus","Add website link","Save a web address as a home shortcut"){addWebsite()}
    entry("plus","Add home page","Create another space for your apps"){addPage()}
    entry("sort","Manage home pages","Reorder or remove empty pages"){managePages()}
    entry("widgets","Grid columns",state.columns.toString()+" columns"){

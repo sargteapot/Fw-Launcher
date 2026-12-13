@@ -114,3 +114,7 @@ Confirmed placement reset with separate shortcut-only undo, preserved preference
 ## 1.0.1-alpha (candidate)
 
 - Remove Smart Home's visible header and refresh button from the workspace. Setup and refresh are settings-only; existing layout and Smart Home behavior preserved.
+
+## 1.0.2-alpha (candidate)
+
+Android pinned shortcut confirmation and launch support; manual HTTP(S) website links, safe placement and backup compatibility. Smart Home protects saved links. Actual browser compatibility pending device QA.

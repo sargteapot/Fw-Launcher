@@ -45,7 +45,7 @@ internal object SmartHome {
   if(state.smartPage in state.pages.indices){
    val i=state.smartPage
    // Never replace a folder or a page containing a bound widget.
-   return i.takeIf{s.widgets.none{w->w.first==i}&&state.pages[i].none{it.startsWith("folder:")}}
+   return i.takeIf{s.widgets.none{w->w.first==i}&&state.pages[i].none{it.startsWith("folder:")||HomeShortcut.isSpecial(it)}}
   }
   if(state.pages[state.homePage].all{it.isBlank()}&&s.widgets.none{it.first==state.homePage})return state.homePage
   return state.pages.size.takeIf{it<12}
