@@ -1,6 +1,11 @@
 # FW Launcher live handover
 
-## CURRENT DEVELOPMENT — drawer keyboard dismissal, 13 December 2026
+## CURRENT DEVELOPMENT — shortcut recovery and share fallback, 13 December 2026
+
+- Verified v1.0.3-alpha code 38 CI 49062398363 and signing 49062398356 passed. Owner confirms Opera shortcut creation works, Reddit does not. Exact Reddit failure stage unknown. Other launchers have similar reports; Android handles already-pinned requests differently. Do not assume Reddit uses legacy broadcast or that recovery fixes the original native flow.
+- Candidate v1.0.4-alpha code 39 adds Settings > Home shortcuts > Recover pinned shortcuts (only Android-reported enabled pinned shortcuts for current user, absent from layout; explicit selection), plus native text/plain Share > FW Launcher prefilled link editor, strict single HTTP(S) URL validation and confirmation. No automatic placement, no raw intent execution, no new permissions. Local last native request status without storing title/URL/ID in diagnostics. Existing Opera flow and manual links retained; existing pinned IDs retained for undo. Actual Reddit device QA pending. If native failure persists ask whether confirmation appears, reports success but no icon, or opens wrong target; check last native request status. Stable unchanged, alpha only.
+
+## PREVIOUS DEVELOPMENT — drawer keyboard dismissal, 13 December 2026
 
 - Verified v1.0.2-alpha (code 37) Android CI 49061398160 and permanent signing 49061398219 passed. Owner screenshots show keyboard sometimes stays visible after pressing system Home from drawer search; dock shifts upwards. Source confirmed onNewIntent closed drawer without hiding IME or clearing focus; only closeDrawer and drawer drag had legacy hide call.
 - Candidate v1.0.3-alpha (code 38) centralizes launcher keyboard dismissal: clear search focus, focus root, hide via WindowInsetsController (API 30+) and InputMethodManager (Android 10 fallback). Applies to system Home/new intent, drawer Home/back/swipe, drawer-to-home drag, other render transitions out of drawer, app launch from drawer and search Done. Pending guarded delayed retry after window focus/insets settle; opening drawer invalidates prior retry, so new search is not interrupted. No layout schema, permissions, dependencies, signing or other-app changes. Keep normal IME insets; no blanket suppression of widget/dialog keyboards. Build/signing pending and intermittent behavior requires device test. Stable unchanged. Pinned shortcut device QA still pending.

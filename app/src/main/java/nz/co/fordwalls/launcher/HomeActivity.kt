@@ -201,6 +201,7 @@ class HomeActivity : ComponentActivity() {
   pendingPage=savedInstanceState?.getInt("pendingPage",0) ?: 0
   render();refreshApps()
   if(intent?.action==LauncherApps.ACTION_CONFIRM_PIN_SHORTCUT)handlePinRequest(intent)
+  else if(intent?.action==Intent.ACTION_SEND)handleSharedLink(intent)
  }
  override fun onSaveInstanceState(outState:Bundle) {
   outState.putInt("pending",pendingWidget); outState.putInt("pendingPage",pendingPage)
@@ -229,6 +230,7 @@ class HomeActivity : ComponentActivity() {
  override fun onNewIntent(intent:Intent) {
   super.onNewIntent(intent);closeFolder();endWidgetEditing();if(dragging)finishDrag(false)
   if(intent.action==LauncherApps.ACTION_CONFIRM_PIN_SHORTCUT){setIntent(intent);handlePinRequest(intent);return}
+  if(intent.action==Intent.ACTION_SEND){setIntent(intent);handleSharedLink(intent);return}
   val changed=drawer||state.page!=state.homePage
   requestHomeKeyboardDismiss()
   drawer=false;state.goHome();if(changed)render()
@@ -250,27 +252,82 @@ class HomeActivity : ComponentActivity() {
   }
   drawer=false;render();toast("Shortcut added to home")
  }
+ private fun pinStatus(message:String){
+  // No shortcut IDs, titles, URLs or content in diagnostics.
+  prefs.edit().putString("lastPinStatus",message).apply()
+ }
  private fun handlePinRequest(intent:Intent){
   // Only Android's validated, user-specific request is accepted, never an incoming raw Intent.
-  val request=runCatching{launcher.getPinItemRequest(intent)}.getOrNull() ?: return
+  pinStatus("Android shortcut request received")
+  val request=runCatching{launcher.getPinItemRequest(intent)}.getOrNull() ?: run{pinStatus("Android request unavailable or invalid");toast("Shortcut request unavailable");return}
   val info=runCatching{
    require(request.requestType==LauncherApps.PinItemRequest.REQUEST_TYPE_SHORTCUT&&request.isValid&&launcher.hasShortcutHostPermission())
    requireNotNull(request.shortcutInfo).also{require(it.userHandle==Process.myUserHandle())}
-  }.getOrNull() ?: return
-  if(!shortcutPlacementAllowed()){toast("Unlock the layout before adding shortcuts");return}
-  val key=HomeShortcut.pinned(info.`package`,info.id,info.shortLabel?.toString().orEmpty()) ?: run{toast("Unsupported shortcut");return}
+  }.getOrNull() ?: run{pinStatus("Request invalid, wrong profile or FW not default launcher");toast("Shortcut request is invalid or expired");return}
+  if(!shortcutPlacementAllowed()){pinStatus("Layout locked or busy");toast("Unlock the layout before adding shortcuts");return}
+  val key=HomeShortcut.pinned(info.`package`,info.id,info.shortLabel?.toString().orEmpty()) ?: run{pinStatus("Unsupported shortcut data");toast("Unsupported shortcut");return}
+  pinStatus("Awaiting user confirmation")
   val appName=runCatching{packageManager.getApplicationLabel(packageManager.getApplicationInfo(info.`package`,0)).toString()}.getOrDefault(info.`package`)
   AlertDialog.Builder(this).setTitle("Add to home screen?")
    .setMessage(label(key)+"\nFrom "+appName+"\n\nAdd this shortcut to FW Launcher?")
-   .setNegativeButton("Cancel"){_,_->setIntent(Intent(Intent.ACTION_MAIN))}
-   .setPositiveButton("Add"){_,_->setIntent(Intent(Intent.ACTION_MAIN));addHomeShortcut(key){request.isValid&&request.accept()}}
-   .setOnCancelListener{setIntent(Intent(Intent.ACTION_MAIN))}.show()
+   .setNegativeButton("Cancel"){_,_->pinStatus("User cancelled");setIntent(Intent(Intent.ACTION_MAIN))}
+   .setPositiveButton("Add"){_,_->setIntent(Intent(Intent.ACTION_MAIN));pinStatus("User confirmed; placement requested");addHomeShortcut(key){(request.isValid&&request.accept()).also{pinStatus(if(it)"Android accepted shortcut" else "Android declined or expired")}}}
+   .setOnCancelListener{pinStatus("User cancelled");setIntent(Intent(Intent.ACTION_MAIN))}.show()
  }
- private fun addWebsite(){
+ private fun handleSharedLink(incoming:Intent){
+  setIntent(Intent(Intent.ACTION_MAIN))
+  if(incoming.type!="text/plain")return
+  val shared=runCatching{incoming.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString().orEmpty()}.getOrDefault("")
+  val url=HomeShortcut.sharedUrl(shared)
+  if(url==null){toast("No single valid web link found; paste the link manually");addWebsite();return}
+  val title=runCatching{incoming.getStringExtra(Intent.EXTRA_SUBJECT).orEmpty().take(100)}.getOrDefault("")
+  addWebsite(url,title)
+ }
+ private fun recoverPinnedShortcuts(){
+  if(!shortcutPlacementAllowed()){toast("Unlock the layout and finish current changes first");return}
+  if(!runCatching{launcher.hasShortcutHostPermission()}.getOrDefault(false)){toast("Set FW Launcher as your default home app first");return}
+  if(appWorker.isShutdown)return
+  appWorker.execute{
+   val result=runCatching{
+    val query=LauncherApps.ShortcutQuery().setQueryFlags(LauncherApps.ShortcutQuery.FLAG_MATCH_PINNED)
+    launcher.getShortcuts(query,Process.myUserHandle()).orEmpty().filter{it.isEnabled&&it.isPinned&&it.userHandle==Process.myUserHandle()}
+     .mapNotNull{info->
+      HomeShortcut.pinned(info.`package`,info.id,info.shortLabel?.toString().orEmpty())?.let{key->
+       val publisher=runCatching{packageManager.getApplicationLabel(packageManager.getApplicationInfo(info.`package`,0)).toString()}.getOrDefault(info.`package`)
+       key to publisher
+      }
+     }.distinctBy{it.first}.sortedWith(compareBy<Pair<String,String>>{it.second.lowercase()}.thenBy{HomeShortcut.parse(it.first)?.title.orEmpty().lowercase()})
+   }
+   runOnUiThread{
+    if(isDestroyed||isFinishing)return@runOnUiThread
+    if(result.isFailure){toast("Could not read Android pinned shortcuts");return@runOnUiThread}
+    val missing=result.getOrThrow().filterNot{HomeShortcut.existing(snapshot(),it.first)}
+    sheet("Recover pinned shortcuts","Android shortcuts not currently placed"){body,dialog->
+     body.addView(detail("Only shortcuts already pinned for FW are listed. Choose one to restore. No apps or links will be added automatically."))
+     if(missing.isEmpty())body.addView(detail("No missing pinned shortcuts found. You can share a web link to FW Launcher instead."))
+     missing.forEach{(key,publisher)->
+      body.addView(actionRow("plus",label(key),publisher){dialog.dismiss();addHomeShortcut(key)})
+      body.addView(gap(5))
+     }
+    }
+   }
+  }
+ }
+ private fun shortcutTools(){
+  sheet("Home shortcuts","Add or recover links"){body,dialog->
+   body.addView(actionRow("plus","Add website link","Paste or share an HTTP or HTTPS address"){dialog.dismiss();addWebsite()})
+   body.addView(gap(7))
+   body.addView(actionRow("history","Recover pinned shortcuts","Restore Android-pinned links missing from the layout"){dialog.dismiss();recoverPinnedShortcuts()})
+   body.addView(gap(8))
+   body.addView(detail("Last native request: "+prefs.getString("lastPinStatus","None recorded")))
+   body.addView(detail("If an app's Add to home screen fails, use Share > FW Launcher, or copy its link and add it manually."))
+  }
+ }
+ private fun addWebsite(initialUrl:String="",initialTitle:String=""){
   if(!shortcutPlacementAllowed()){toast("Unlock the layout and finish current changes first");return}
   val fields=col().apply{setPadding(dp(20),dp(6),dp(20),0)}
-  val url=EditText(this).apply{hint="https://example.com";setSingleLine();inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI}
-  val title=EditText(this).apply{hint="Shortcut name (optional)";setSingleLine()}
+  val url=EditText(this).apply{hint="https://example.com";setText(initialUrl);setSingleLine();inputType=android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI}
+  val title=EditText(this).apply{hint="Shortcut name (optional)";setText(initialTitle);setSingleLine()}
   fields.addView(url);fields.addView(title)
   val dialog=AlertDialog.Builder(this).setTitle("Add website link").setView(fields).setNegativeButton("Cancel",null).setPositiveButton("Add",null).create()
   dialog.setOnShowListener{dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
@@ -2151,7 +2208,7 @@ class HomeActivity : ComponentActivity() {
    if(state.smartPage>=0)entry("home","Keep Smart Home as ordinary page","Stop managing this page automatically without changing shortcuts"){
     if(state.locked)toast("Unlock the layout first")else{state.smartPage=-1;save();render()}
    }
-   entry("plus","Add website link","Save a web address as a home shortcut"){addWebsite()}
+   entry("plus","Home shortcuts","Add website links or recover missing pinned shortcuts"){shortcutTools()}
    entry("plus","Add home page","Create another space for your apps"){addPage()}
    entry("sort","Manage home pages","Reorder or remove empty pages"){managePages()}
    entry("widgets","Grid columns",state.columns.toString()+" columns"){

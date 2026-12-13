@@ -41,6 +41,14 @@ internal object HomeShortcut {
    }
   }.getOrNull()
  }
+ /** Shared text may contain surrounding prose. Return only one unambiguous valid URL. */
+ fun sharedUrl(text:String):String?{
+  if(text.length>16384)return null
+  val matches=Regex("https?://[^\\s<>\\\"']+",RegexOption.IGNORE_CASE).findAll(text)
+   .map{it.value.trimEnd('.',',',';',')',']','}')}
+   .filter{webValid(it)}.distinct().take(2).toList()
+  return matches.singleOrNull()
+ }
  fun isSpecial(key:String)=key.startsWith("pin:")||key.startsWith("web:")
  fun existing(s:LayoutSnapshot,key:String):Boolean{
   val item=parse(key) ?: return false

@@ -122,3 +122,7 @@ Android pinned shortcut confirmation and launch support; manual HTTP(S) website 
 ## 1.0.3-alpha (candidate)
 
 - Dismiss drawer search keyboard consistently when returning home; clear focus before removing the drawer, use modern and legacy IME hide APIs, retry safely after window focus. Search Done also dismisses keyboard. Device QA pending.
+
+## 1.0.4-alpha (candidate)
+
+Recover missing Android-pinned shortcuts, accept shared web links with confirmation, and report last native pin request stage locally. Reddit native failure still requires device diagnosis.
