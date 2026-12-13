@@ -76,6 +76,8 @@ class HomeActivity : ComponentActivity() {
  private var pendingWidget = -1
  private var pendingPage = 0
  private var drawer = false
+ private var homeImePending=false
+ private var homeImeGeneration=0
  private var drawerTab=0
  private var drawerSort=DrawerSort.ALPHABETICAL
  private var drawerGroup=0
@@ -227,7 +229,10 @@ class HomeActivity : ComponentActivity() {
  override fun onNewIntent(intent:Intent) {
   super.onNewIntent(intent);closeFolder();endWidgetEditing();if(dragging)finishDrag(false)
   if(intent.action==LauncherApps.ACTION_CONFIRM_PIN_SHORTCUT){setIntent(intent);handlePinRequest(intent);return}
-  val changed=drawer||state.page!=state.homePage;drawer=false;state.goHome();if(changed)render()
+  val changed=drawer||state.page!=state.homePage
+  requestHomeKeyboardDismiss()
+  drawer=false;state.goHome();if(changed)render()
+  finishHomeKeyboardDismiss()
  }
  private fun shortcutPlacementAllowed()=!state.locked&&!recoveryNeeded&&!dragging&&widgetGesture==null&&pendingWidget<0
  private fun addHomeShortcut(key:String,accept:(()->Boolean)?=null){
@@ -275,7 +280,7 @@ class HomeActivity : ComponentActivity() {
   }}
   dialog.show()
  }
- private fun openDrawer(){endWidgetEditing();drawer=true;drawerTab=0;randomOrder=apps.map{it.key}.shuffled();render()}
+ private fun openDrawer(){homeImePending=false;homeImeGeneration++;endWidgetEditing();drawer=true;drawerTab=0;randomOrder=apps.map{it.key}.shuffled();render()}
  private fun drawerSwipeStartsAtTop(event:MotionEvent):Boolean{
   val grid=drawerGrid ?: return false
   if(!drawer||dragging||grid.canScrollVertically(-1))return false
@@ -283,8 +288,37 @@ class HomeActivity : ComponentActivity() {
   val origin=IntArray(2);grid.getLocationOnScreen(origin);bounds.offset(origin[0],origin[1])
   return bounds.contains(event.rawX.toInt(),event.rawY.toInt())
  }
+ private fun hideLauncherKeyboard(){
+  if(!::root.isInitialized)return
+  val focus=currentFocus
+  val token=focus?.windowToken ?: root.windowToken
+  if(focus is EditText)focus.clearFocus()
+  root.isFocusableInTouchMode=true
+  root.requestFocus()
+  if(Build.VERSION.SDK_INT>=30)window.insetsController?.hide(WindowInsets.Type.ime())
+  if(token!=null)(getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(token,0)
+ }
+ private fun requestHomeKeyboardDismiss(){
+  homeImePending=true;homeImeGeneration++
+  hideLauncherKeyboard()
+ }
+ private fun finishHomeKeyboardDismiss(){
+  if(!homeImePending||drawer||!::root.isInitialized||!hasWindowFocus())return
+  hideLauncherKeyboard()
+  val generation=homeImeGeneration
+  // Retry after focus/insets settle, but never hide a newly opened drawer's keyboard.
+  root.postDelayed({
+   if(!isDestroyed&&!drawer&&homeImePending&&generation==homeImeGeneration&&hasWindowFocus()){
+    hideLauncherKeyboard();homeImePending=false
+   }
+  },120L)
+ }
+ override fun onWindowFocusChanged(hasFocus:Boolean){
+  super.onWindowFocusChanged(hasFocus)
+  if(hasFocus)finishHomeKeyboardDismiss()
+ }
  private fun closeDrawer(){
-  (getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(root.windowToken,0)
+  requestHomeKeyboardDismiss()
   drawer=false;render()
  }
  override fun dispatchTouchEvent(event:MotionEvent):Boolean {
@@ -591,6 +625,7 @@ class HomeActivity : ComponentActivity() {
  }
  private fun toast(s:String)=Toast.makeText(this,s,Toast.LENGTH_SHORT).show()
  private fun launch(key:String) {
+  if(drawer)hideLauncherKeyboard()
   if(key.startsWith("folder:")){
    openFolder(key.removePrefix("folder:"));return
   }
@@ -843,7 +878,7 @@ class HomeActivity : ComponentActivity() {
   dragItem=item;dragShadow=shadow;dragging=true;gestureAllowed=false;drawerDismissAllowed=false;cancelChild=true
   dragStartX=fingerX;dragStartY=fingerY;dragMoved=false;dragOriginPage=state.page;previewSide=0;edgeDirection=0;edgeLatched=false;clearFolderHover()
   if(item.fromDrawer){
-   (getSystemService(Context.INPUT_METHOD_SERVICE) as? InputMethodManager)?.hideSoftInputFromWindow(root.windowToken,0)
+   requestHomeKeyboardDismiss()
    drawer=false;render()
   }
   root.overlay.add(shadow);if(!item.fromDrawer)showTrash();moveDrag(fingerX,fingerY)
@@ -1075,6 +1110,7 @@ class HomeActivity : ComponentActivity() {
   return out
  }
  private fun render() {
+  if(!drawer&&drawerGrid!=null)requestHomeKeyboardDismiss()
   closeFolder()
   state.normalize()
   clearFolderHover();highlight(null)
@@ -1083,7 +1119,7 @@ class HomeActivity : ComponentActivity() {
   if(drawer||state.locked||widgets.none{it.first==state.page&&it.second==selectedWidget})selectedWidget=null
   val first=!::root.isInitialized
   if(first){
-   root=col()
+   root=col().apply{isFocusableInTouchMode=true}
    root.setOnLongClickListener{if(!drawer)homeOptions();true}
    setContentView(root)
   }
@@ -1195,6 +1231,7 @@ class HomeActivity : ComponentActivity() {
   }
   dockHolder.addOnLayoutChangeListener{_,l,_,r,_,ol,_,or,_->if(r-l!=or-ol)fitDock(r-l)}
   dockHolder.post{fitDock(dockHolder.width)}
+  finishHomeKeyboardDismiss()
  }
  private fun smartHomeMenu(){
   if(state.locked||recoveryNeeded||dragging||widgetGesture!=null||pendingWidget>=0){toast("Unlock the layout and finish any current changes first");return}
@@ -1760,6 +1797,10 @@ class HomeActivity : ComponentActivity() {
   bar.addView(homeIcon,LinearLayout.LayoutParams(dp(48),dp(48)))
   root.addView(bar)
   val search=EditText(this).apply{hint="Search applications";setSingleLine();setTextColor(white);setHintTextColor(Color.rgb(169,184,201));background=shape(panel,16,line);setPadding(dp(14),dp(10),dp(14),dp(10));minHeight=dp(48)}
+  search.imeOptions=android.view.inputmethod.EditorInfo.IME_ACTION_DONE
+  search.setOnEditorActionListener{_,action,_->
+   if(action==android.view.inputmethod.EditorInfo.IME_ACTION_DONE){hideLauncherKeyboard();true}else false
+  }
   root.addView(search)
   val tabs=row().apply{setPadding(0,dp(6),0,dp(6))};root.addView(tabs)
   val groupControls=col();root.addView(groupControls)

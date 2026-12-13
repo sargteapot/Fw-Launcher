@@ -118,3 +118,7 @@ Confirmed placement reset with separate shortcut-only undo, preserved preference
 ## 1.0.2-alpha (candidate)
 
 Android pinned shortcut confirmation and launch support; manual HTTP(S) website links, safe placement and backup compatibility. Smart Home protects saved links. Actual browser compatibility pending device QA.
+
+## 1.0.3-alpha (candidate)
+
+- Dismiss drawer search keyboard consistently when returning home; clear focus before removing the drawer, use modern and legacy IME hide APIs, retry safely after window focus. Search Done also dismisses keyboard. Device QA pending.
