@@ -833,6 +833,7 @@ class HomeActivity : ComponentActivity() {
    state.pages.add(0,page)
    for(i in widgets.indices){val w=widgets[i];widgets[i]=(w.first+1) to w.second}
    state.homePage+=1
+   if(state.smartPage>=0)state.smartPage+=1
    state.page=0
   }
   previewSide=0
@@ -1031,6 +1032,13 @@ class HomeActivity : ComponentActivity() {
   }
   root.requestApplyInsets()
   if(drawer){renderDrawer();return}
+  if(state.page==state.smartPage){
+   val bar=row().apply{setPadding(dp(4),0,dp(4),dp(4))}
+   bar.addView(heading("Smart Home",15f),LinearLayout.LayoutParams(0,-2,1f))
+   val refresh=button("Refresh"){smartHomeMenu()}.apply{isEnabled=!state.locked&&!dragging;contentDescription="Refresh smart home recommendations"}
+   bar.addView(refresh,LinearLayout.LayoutParams(-2,dp(48)))
+   root.addView(bar)
+  }
   val canvas=FrameLayout(this).apply{background=null;setOnLongClickListener{homeOptions();true}}
   workspace=canvas
   val scroll=ScrollView(this).apply{background=null;isFillViewport=true;isVerticalScrollBarEnabled=false;overScrollMode=View.OVER_SCROLL_NEVER;addView(canvas,FrameLayout.LayoutParams(-1,-2))}
@@ -1130,6 +1138,36 @@ class HomeActivity : ComponentActivity() {
   dockHolder.addOnLayoutChangeListener{_,l,_,r,_,ol,_,or,_->if(r-l!=or-ol)fitDock(r-l)}
   dockHolder.post{fitDock(dockHolder.width)}
  }
+ private fun smartHomeMenu(){
+  if(state.locked||recoveryNeeded||dragging||widgetGesture!=null||pendingWidget>=0){toast("Unlock the layout and finish any current changes first");return}
+  if(apps.isEmpty()||scanRunning||appListDirty){toast("Applications are still loading. Try again shortly.");refreshApps();return}
+  val target=SmartHome.target(snapshot())
+  if(target==null){toast("Smart Home unavailable: page limit reached, or its page contains a folder or widget");return}
+  val refreshing=state.smartPage>=0
+  val launchCounts=usage.all
+  val capacity=minOf(36,state.columns*(if(state.fixedRows>0)minOf(3,state.fixedRows)else 3))
+  val dockKeys=state.dock.flatMap{key->if(key.startsWith("folder:"))folders[key.removePrefix("folder:")].orEmpty()else listOf(key)}
+  val recommendations=SmartHome.recommend(apps.filter{it.component.packageName!=packageName}.map{SmartHome.App(it.key,it.label,(launchCounts[it.component.packageName] as? Long)?:0L)},dockKeys,capacity)
+  sheet(if(refreshing)"Refresh Smart Home" else "Auto set up home","Essentials and your most-used apps"){body,dialog->
+   body.addView(detail(if(refreshing)"Only the Smart Home page's shortcuts will be replaced. Your other pages and dock stay unchanged." else "Use an empty main page or create a new page, and make it the default home. Existing customised pages and dock stay unchanged."))
+   body.addView(gap(8))
+   body.addView(detail("Recommendations use installed essential apps and launches recorded by FW Launcher, not your system-wide history. Nothing changes until you confirm."))
+   body.addView(sectionLabel("SUGGESTED APPS"))
+   if(recommendations.isEmpty())body.addView(detail("No suitable apps yet. Launch some apps from FW and try again."))
+   for(key in recommendations)body.addView(detail(label(key)))
+   if(recommendations.isNotEmpty())body.addView(button(if(refreshing)"Refresh this page" else "Create Smart Home"){
+    if(recoveryNeeded||pendingWidget>=0||dragging||widgetGesture!=null||!SmartHome.apply(snapshot(),target,recommendations)){toast("Layout changed; reopen Smart Home");dialog.dismiss();return@button}
+    if(save()){drawer=false;toast("Smart Home updated")}
+    dialog.dismiss();render()
+   })
+   if(refreshing){
+    body.addView(gap(8))
+    body.addView(button("Keep as ordinary page"){
+     if(!state.locked){state.smartPage=-1;if(save())toast("Smart Home is now a normal page");dialog.dismiss();render()}
+    })
+   }
+  }
+ }
  private fun homeOptions(){
   if(drawer||dragging||widgetGesture!=null)return
   if(selectedWidget!=null){endWidgetEditing();return}
@@ -1144,6 +1182,8 @@ class HomeActivity : ComponentActivity() {
    body.addView(actionRow("home",if(state.page==state.homePage)"Main home screen" else "Set as main home",if(state.page==state.homePage)"This is your default page" else "Return here with the Home gesture"){
     run{if(state.locked)toast("Unlock the layout first")else{state.homePage=state.page;if(save())toast("Main home screen saved");render()}}
    })
+   body.addView(gap(7))
+   body.addView(actionRow("refresh",if(state.smartPage>=0)"Smart Home" else "Auto set up home","Preview essential and frequently used apps"){run{smartHomeMenu()}})
    body.addView(gap(7))
    body.addView(actionRow("plus","Add a page","More space for your apps"){run{addPage()}})
    body.addView(gap(7))
@@ -1953,6 +1993,10 @@ class HomeActivity : ComponentActivity() {
    entry("home","Default launcher","Choose which Android launcher opens with Home"){
     val rm=requireNotNull(getSystemService(RoleManager::class.java))
     if(!rm.isRoleHeld(RoleManager.ROLE_HOME))startActivityForResult(rm.createRequestRoleIntent(RoleManager.ROLE_HOME),51) else startActivity(Intent(Settings.ACTION_HOME_SETTINGS))
+   }
+   entry("refresh",if(state.smartPage>=0)"Smart Home" else "Auto set up home","Create or refresh a page of essentials and most-used apps"){smartHomeMenu()}
+   if(state.smartPage>=0)entry("home","Keep Smart Home as ordinary page","Remove the refresh control without changing shortcuts"){
+    if(state.locked)toast("Unlock the layout first")else{state.smartPage=-1;save();render()}
    }
    entry("plus","Add home page","Create another space for your apps"){addPage()}
    entry("sort","Manage home pages","Reorder or remove empty pages"){managePages()}

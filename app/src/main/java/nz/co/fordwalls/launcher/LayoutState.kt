@@ -9,7 +9,8 @@ data class LayoutState(
  var locked: Boolean = false,
  var homePage: Int = 0,
  var fixedRows: Int = 0,
- var dockColumns: Int = maxOf(5,dock.size).coerceAtMost(7)
+ var dockColumns: Int = maxOf(5,dock.size).coerceAtMost(7),
+ var smartPage: Int = -1
 ) {
  fun normalize() {
   if (pages.isEmpty()) pages.add(mutableListOf())
@@ -17,6 +18,7 @@ data class LayoutState(
   fixedRows = fixedRows.coerceIn(0, (36+columns-1)/columns)
   dockColumns = maxOf(dockColumns.coerceIn(1,7),dock.indexOfLast{it.isNotBlank()}+1).coerceAtMost(7)
   while(dock.size>dockColumns&&dock.last().isBlank())dock.removeAt(dock.lastIndex)
+  if(smartPage !in pages.indices)smartPage=-1
   page = page.coerceIn(0, pages.lastIndex)
   homePage = homePage.coerceIn(0, pages.lastIndex)
  }

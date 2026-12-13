@@ -97,3 +97,6 @@ Preserve home columns and imported fixed rows across rotation; adaptive drawer o
 
 ## 0.32.0-alpha (candidate)
 Independent persistent dock capacity (five by default, one to seven configurable), safe resizing, preserved imported docks and portable layout roundtrip.
+
+## 0.33.0-alpha (candidate)
+Opt-in Smart Home with installed essentials and locally recorded frequent apps, manual preview/refresh, dedicated page and protective guards. No additional permissions.

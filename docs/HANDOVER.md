@@ -1,6 +1,11 @@
 # FW Launcher live handover
 
-## CURRENT DEVELOPMENT — thirty-second alpha, 13 December 2026
+## CURRENT DEVELOPMENT — thirty-third alpha, 13 December 2026
+
+- Verified 0.32.0-alpha CI 49057155990 and signed workflow 49057156002 passed. Owner requested automatic setup with essentials and frequently used apps and a manual refill button.
+- Candidate 0.33.0-alpha: opt-in Smart Home through settings or Personalise. Preview installed essential categories plus FW-local launch counts, deduplicate packages, exclude dock apps (including folder members), no arbitrary filler if history empty. Up to three configured grid rows. Reuse empty main page or append dedicated page and make it main; preserve other pages and dock. Visible Refresh button on Smart Home opens preview and explicit confirmation; only that page's shortcuts replaced. Locked/recovery/pending widget guards, refuse replacement if Smart Home has folders or widgets, detach to ordinary page without loss via settings. Optional schema-2 smartPage index persists with portable layout/undo and remaps on page reorder/delete/left insertion. No background rearranging, no usage permission, servers or dependencies. Uses FW launches only, not system-wide history. Synthetic selection and page protection tests; CI/signing and actual device QA pending. No other apps or signer changes. No stable release.
+
+## PREVIOUS DEVELOPMENT — thirty-second alpha, 13 December 2026
 
 - Verified 0.31.0-alpha CI 48789995904 and signed workflow 48789995808 passed. Owner reports launcher looking great so far and requests five persistent bottom dock positions.
 - Candidate 0.32.0-alpha adds independent dock slot count, default five on new and legacy layouts with at most five slots; preserves larger legacy dock sizes and existing Nova imported capacities. Settings > Dock > Dock slots offers 1–7. Fixed capacity applies to add-to-dock menu, drag/drop and folder-member drops; shrinking refuses if any shortcut would be lost, trims only trailing empty slots. Optional schema-2 dockColumns stored with layout, portable export/import and undo; old backups migrate without dropping occupied slots. Existing dock styling/compact/full-width controls retained. Synthetic tests for five-slot default, safe resizing, legacy decode, roundtrip and Nova capacity. No other app, signer, dependencies or permissions changed. Build/signing and device QA pending; alpha only.

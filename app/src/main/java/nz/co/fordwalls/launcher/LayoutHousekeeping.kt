@@ -13,6 +13,7 @@ object LayoutHousekeeping {
   }
   state.pages.add(to,state.pages.removeAt(from))
   state.page=remap(state.page);state.homePage=remap(state.homePage)
+  if(state.smartPage>=0)state.smartPage=remap(state.smartPage)
   for(i in s.widgets.indices){val (page,id)=s.widgets[i];s.widgets[i]=remap(page) to id}
   return true
  }
@@ -29,6 +30,7 @@ object LayoutHousekeeping {
    else->i
   }
   state.page=remap(state.page);state.homePage=remap(state.homePage)
+  if(state.smartPage>=0)state.smartPage=if(state.smartPage==index)-1 else remap(state.smartPage)
   for(i in s.widgets.indices){val (page,id)=s.widgets[i];s.widgets[i]=remap(page) to id}
   return true
  }
